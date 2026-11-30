@@ -21,6 +21,9 @@ from hicstuff import __version__
 from hicstuff.cli import cli
 from tests import synthetic as syn
 
+#: The report of a run without a prefix, which the pipeline writes at its end
+REPORT = ["hicstuff.report.html", "hicstuff.report.txt", "hicstuff.report_mqc.yaml"]
+
 COMMANDS = [
     "convert",
     "cutsite",
@@ -31,6 +34,7 @@ COMMANDS = [
     "missview",
     "pipeline",
     "rebin",
+    "report",
     "scalogram",
     "stats",
     "subsample",
@@ -388,7 +392,7 @@ def test_pipeline_without_matrix(runner, options, tmp_path):
     written = sorted(
         path.name for path in out_dir.iterdir() if path.is_file() and path.suffix != ".log"
     )
-    assert written == ["fragments_list.txt", "info_contigs.txt", "valid_idx.pairs.gz"]
+    assert written == ["fragments_list.txt", *REPORT, "info_contigs.txt", "valid_idx.pairs.gz"]
 
 
 @pytest.mark.parametrize(
@@ -404,7 +408,7 @@ def test_pipeline_matrix_option(runner, options, tmp_path):
     written = sorted(
         path.name for path in out_dir.iterdir() if path.is_file() and path.suffix != ".log"
     )
-    assert written == ["fragments_list.txt", "info_contigs.txt", "valid_idx.pairs.gz"]
+    assert written == ["fragments_list.txt", *REPORT, "info_contigs.txt", "valid_idx.pairs.gz"]
     help_text = text(invoke(runner, "pipeline", "--help"))
     assert "--matrix -M STR Output matrix format:" in help_text
     assert "--matfmt" not in help_text

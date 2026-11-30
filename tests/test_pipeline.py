@@ -1353,11 +1353,12 @@ def _run_from_pairs(tmp_path, name, **kwargs):
 
 
 def _outputs(out_dir):
-    """The files that a run wrote in out_dir, but its log, by name: the
-    contents of a compressed one uncompressed."""
+    """The files that a run wrote in out_dir, but its log and its report,
+    which describe the run, by name: the contents of a compressed one
+    uncompressed."""
     found = {}
     for path in sorted(out_dir.iterdir()):
-        if path.is_file() and path.suffix != ".log":
+        if path.is_file() and path.suffix != ".log" and ".report" not in path.name:
             opener = gzip.open if path.suffix == ".gz" else open
             with opener(path, "rb") as handle:
                 found[path.name] = handle.read()

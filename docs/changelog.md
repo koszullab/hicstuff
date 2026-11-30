@@ -43,6 +43,19 @@ follow [semantic versioning](https://semver.org).
   `full_pipeline`'s `binning` and `pairs2binnedcool`'s take its path, and
   `parse_binning`, `read_bins` and `matrix_bins` read it.
 
+- `hicstuff pipeline` writes the report of the run at its end, beside its
+  outputs, and `hicstuff report` writes it again from a run's directory, which
+  it only reads: `<prefix>.report.txt`, every number of the run, for scripts
+  (`hicstuff.report.read_report` reads it back); `<prefix>.report_mqc.yaml`,
+  its row of MultiQC's General Statistics table (read pairs, the share of the
+  reads mapped, PCR duplicates, and the trans ratio); and
+  `<prefix>.report.html`, a page with the run's pairs, from the reads to the
+  final pairs, its cis and trans contacts, its matrix, its fragments and its
+  distance law. Its numbers are those `hicstuff stats` reads off the log; a
+  run without `--prefix` names its report `hicstuff.report.*`.
+  [The report of a run](formats.md#the-report-of-a-run) documents it. jinja2
+  (3.1 or newer) and pyyaml (6.0 or newer) are new dependencies.
+  `full_pipeline` takes `report=False` to write none. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
 - Each release comes with a GitHub release, whose notes are its section of
   this changelog, with the sdist and the wheel. The image,
   `ghcr.io/koszullab/hicstuff`, is published for linux/arm64 as well as

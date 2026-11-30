@@ -42,7 +42,8 @@ nav = [
       { "Digestion and filtering" = "api/digest.md" },
       { "Distance law" = "api/distance_law.md" },
       { "Alignment" = "api/alignment.md" },
-      { "Plots" = "api/view.md" }
+      { "Plots" = "api/view.md" },
+      { "Report" = "api/report.md" }
     ]}
   ]},
   { "The project" = [

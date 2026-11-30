@@ -1,0 +1,179 @@
+# hicstuff report of sample
+# format 1: [section] then a key and its value per line; [table: name] then a header and a row
+# per line, on spaces; NA: missing. See https://koszullab.github.io/hicstuff/formats/#the-report-of-a-run
+
+[report]
+format_version    1
+sample            sample
+outdir            test_data/run
+hicstuff_version  4.0.0
+written           2026-11-30T23:39:03
+
+[run]
+version     4.0.0
+started     2026-11-30T23:39:02
+enzyme      DpnII
+input1      test_data/sample.reads_for.fastq.gz
+input2      test_data/sample.reads_rev.fastq.gz
+genome      test_data/genome/seq.fa
+aligner     bwa mem in-process, pybwa 2.3.2 (bwa 0.7.18)
+duration_s  1
+
+[commands]
+pipeline  hicstuff pipeline -a bwa --aligner-backend python -e DpnII -g test_data/genome/seq.fa -o test_data/run -P sample -D -d test_data/sample.reads_for.fastq.gz test_data/sample.reads_rev.fastq.gz
+
+[pairs]
+read_pairs          10000
+reads               20000
+mapped_reads        17876
+mapped_reads_pct    89.38
+mapped_pairs        7891
+mapped_pairs_pct    78.91
+short_contig_pairs  0
+filtered_pairs      NA
+loops               NA
+uncuts              NA
+abnormal            NA
+filtered_pairs_pct  NA
+duplicates          2115
+duplicates_pct      26.80
+final_pairs         5776
+final_pairs_pct     73.20
+
+[contacts]
+pairs        5776
+cis          5762
+trans        14
+trans_ratio  0.0024
+
+[matrix]
+format       cool
+bins         564
+bin_size_bp  NA
+pixels       1030
+contacts     5776
+resolutions  NA
+balanced     false
+
+[fragments]
+enzyme               DpnII
+fragments            564
+median_fragment_bp   87.5
+mean_fragment_bp     141.8
+longest_fragment_bp  1096
+contigs              2
+genome_bp            80000
+
+[distance_law]
+curves  2
+
+[files]
+log           sample.hicstuff_20261130233902.log
+pairs         sample.valid_idx_pcrfree.pairs.gz
+matrix        sample.cool
+fragments     sample.frags.tsv
+contigs       sample.chr.tsv
+distance_law  sample.distance_law.txt
+
+[table: distance_law]
+distance_bp  probability
+1            0
+2            0
+3            0
+4            0
+5            0
+6            0
+7            0
+8            0
+9            0
+10           0
+11           0
+13           0
+14           0
+15           0
+17           0
+19           0
+21           0
+23           0
+25           0
+28           0
+30           0
+34           0
+37           0
+41           0
+45           0
+49           0
+54           0
+60           0
+66           0
+72           0
+80           1.47521e-06
+88           0
+97           6.57176e-06
+106          4.30551e-06
+117          0
+129          3.6468e-06
+142          8.4389e-07
+156          0
+171          0
+189          0
+207          2.82858e-06
+228          0
+251          9.4697e-07
+276          0
+304          7.89875e-07
+334          0
+368          3.20582e-07
+405          1.1998e-06
+445          0
+490          2.42593e-07
+539          6.60965e-07
+593          1.02218e-06
+652          3.66804e-07
+717          3.31525e-07
+789          3.02535e-07
+868          8.51575e-07
+955          1.24848e-07
+1051         8.13749e-07
+1156         7.59189e-07
+1271         2.9597e-07
+1399         1.73824e-07
+1538         2.35931e-07
+1692         7.562e-07
+1862         4.86847e-07
+2048         1.19251e-07
+2253         6.29066e-07
+2478         4.61932e-07
+2726         3.32465e-07
+2999         2.65132e-07
+3298         1.895e-07
+3628         0
+3991         1.27017e-07
+4390         3.24899e-07
+4830         2.22786e-07
+5313         1.65745e-07
+5844         1.54771e-07
+6428         2.2794e-07
+7071         2.73203e-07
+7778         2.41291e-07
+8556         1.61921e-08
+9412         2.99872e-08
+10353        8.3436e-08
+11388        9.01137e-08
+12527        2.40927e-08
+13780        1.49125e-07
+15158        2.1161e-08
+16674        2.00129e-07
+18341        1.70182e-07
+20176        1.80636e-08
+22193        1.73593e-08
+24413        1.68582e-08
+26854        4.96841e-08
+29539        3.30351e-08
+32493        0
+35743        0
+39317        5.76483e-08
+43249        0
+47574        2.95886e-08
+52331        0
+57565        0

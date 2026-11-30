@@ -217,3 +217,99 @@ shell. A run started from Python, by `full_pipeline`, has none unless its
 `input2` list the R1 and R2 files, comma-separated. The `aligner` line is written when bwa runs
 in-process, or in mapping mode `5spm`. `hicstuff stats` reads the statistics
 of the run from the log.
+
+## The report of a run
+
+The report of a run of `hicstuff pipeline`, for one sample, which the
+pipeline writes at its end, and `hicstuff report` again from the run's
+directory. It reads what the run wrote, and never runs it again. Its three
+files are named after the sample: the run's prefix, or `hicstuff` for a run
+without one (as its log is then `hicstuff_<date>.log`), unless
+`hicstuff report --prefix` names it.
+
+| File | What it holds |
+|---|---|
+| `<sample>.report.txt` | Every number of the report, for scripts: below. `hicstuff.report.read_report` reads it back. |
+| `<sample>.report_mqc.yaml` | The run's row of [MultiQC](https://multiqc.info)'s General Statistics table: `multiqc <directory>` finds the files of several runs and gathers them into one table. |
+| `<sample>.report.html` | A page to read the run with: its numbers, plots drawn by plotly.js (loaded from its CDN: offline, the page keeps its numbers and tables), its parameters and links to its outputs. |
+
+### report.txt
+
+`[section]`, then a key and its value per line; `[table: name]`, then a
+header and a row per line, the fields separated by spaces. `NA` is a value
+the run did not give: a step it did not take, or a file it did not write.
+Integers are written as integers, a `_pct` with 2 decimals, a `_ratio` with
+4, and lengths are in bp (`_bp`). The report's format is its first number,
+`format_version`, which a key, a column, a unit or a MultiQC column that
+changes or goes raises; one that comes does not.
+
+```text
+[pairs]
+read_pairs          10000
+reads               20000
+mapped_reads        17876
+mapped_reads_pct    89.38
+…
+```
+
+| Section | Key | Unit | What it is | MultiQC |
+|---|---|---|---|---|
+| `report` | `format_version` | | The report's format: 1 | |
+| | `sample` | | The sample's name | the row |
+| | `outdir` | | The run's directory, as given | |
+| | `hicstuff_version` | | The version of hicstuff that wrote the report | |
+| | `written` | | When it was written, in local time | |
+| `run` | `version` | | The version of hicstuff that ran the pipeline, from the log's header | |
+| | `started` | | When the run started | |
+| | `enzyme` | | `--enzyme` | |
+| | `input1`, `input2` | | The run's inputs | |
+| | `genome` | | Its reference (the header's `ref`) | |
+| | `aligner` | | The header's `aligner` line: bwa in-process, or mapping mode `5spm` | |
+| | `duration_s` | s | How long the run took | |
+| `commands` | `pipeline` | | The command line of the run, from the header's `cmd` | |
+| `pairs` | `read_pairs` | pairs | The read pairs sequenced, as counted before the alignment; with `--skip-count`, half the reads aligned | Read pairs |
+| | `reads` | reads | The reads aligned, single ends: twice the read pairs, or more in mapping mode `cutsite` | |
+| | `mapped_reads` | reads | Those mapped with a quality of at least `--quality-min` | |
+| | `mapped_reads_pct` | % | `mapped_reads` of `reads` | Mapped |
+| | `mapped_pairs` | pairs | The pairs with both reads mapped | |
+| | `mapped_pairs_pct` | % | `mapped_pairs` of `read_pairs`: more than 100 in mode `cutsite` | |
+| | `short_contig_pairs` | pairs | Left out by `--size`, with a mate on a shorter contig | |
+| | `filtered_pairs` | pairs | Removed by `--filter`; `NA` without it | |
+| | `loops`, `uncuts`, `abnormal` | pairs | Of them, the loops, the uncuts, and the pairs on the same strand (`--` and `++`) | |
+| | `filtered_pairs_pct` | % | `filtered_pairs` of `mapped_pairs` | |
+| | `duplicates` | pairs | The PCR duplicates removed by `--duplicates`; `NA` without it | |
+| | `duplicates_pct` | % | `duplicates` of `mapped_pairs` | Duplicates |
+| | `final_pairs` | pairs | What is left: the pairs the matrix is built from | |
+| | `final_pairs_pct` | % | `final_pairs` of `mapped_pairs` | |
+| `contacts` | `pairs` | pairs | The pairs of the run's final pairs file | |
+| | `cis` | pairs | Of them, those on one contig | |
+| | `trans` | pairs | Those on two contigs | |
+| | `trans_ratio` | ratio | `trans` of `pairs` | Trans |
+| `matrix` | `format` | | `cool`, `mcool`, `metacool`, `bg2` or `graal`; `none` with `--matrix none` | |
+| | `bins` | bins | Its bins; an mcool's at its finest resolution | |
+| | `bin_size_bp` | bp | Their size; `NA` for one bin per fragment, or the bins of a BED file | |
+| | `pixels` | | The pairs of bins with contacts | |
+| | `contacts` | pairs | The sum of its pixels | |
+| | `resolutions` | bp | An mcool's resolutions, comma-separated | |
+| | `balanced` | | `true` when the cool matrix holds balancing weights | |
+| `fragments` | `enzyme` | | `--enzyme` | |
+| | `fragments` | | The restriction fragments, or chunks of a fixed size | |
+| | `median_fragment_bp`, `mean_fragment_bp`, `longest_fragment_bp` | bp | Their lengths | |
+| | `contigs` | | The contigs of the fragments | |
+| | `genome_bp` | bp | Their length | |
+| `distance_law` | `curves` | | The chromosomes or arms of the run's distance law (`--distance-law`); 0 without one | |
+| `files` | `log`, `pairs`, `matrix`, `fragments`, `contigs`, `distance_law` | | The run's files that the report read, in its directory; `NA` for one it did not write | |
+
+| Table | Column | Unit | What it is |
+|---|---|---|---|
+| `distance_law` | `distance_bp` | bp | The distances of the run's distance law, on its logarithmic scale |
+| | `probability` | | The probability of a contact at that distance, averaged over the chromosomes or arms, with 6 significant digits |
+
+### report_mqc.yaml
+
+MultiQC's custom content, one section: `id: hicstuff`, `plot_type:
+generalstats`, and the sample's row of the four columns above (read pairs,
+mapped, duplicates, trans), each with its title, description and format. A
+value that is `NA` leaves its column out of the row. Every sample's file
+carries the same `id`, and MultiQC merges them into one table: with metaTOR's
+report of the same sample, under the same name, the sample has one row.

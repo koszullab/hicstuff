@@ -32,6 +32,7 @@ samtools tabix` runs them all (CI does).
 ```text
 src/hicstuff/                the package: cli.py, the command line; pipeline.py, hicstuff pipeline;
                              io.py, digest.py, filter.py, distance_law.py, stats.py, …
+src/hicstuff/report.py       hicstuff report: the report of a run, its numbers; templates/report.html.j2, its page
 src/hicstuff/_report/        chromokit's report kit: never edited (chromokit sync replaces it)
 tests/                       pytest; synthetic.py builds synthetic libraries for the tests
 test_data/                   the test data: its name and its files' paths stay (others fetch them)
@@ -60,6 +61,11 @@ docs/                        the site's pages; docs/cli.md is the command line's
   `<prefix>.hicstuff_<date>.log`, its header's keys, and the lines
   `hicstuff stats` reads change only with a changelog entry. Only
   `hicstuff pipeline` writes a log file; the other commands log to stderr.
+- **The report is interface** (CONVENTIONS.md § 12, § 18): its files' names,
+  the keys and units of `report.txt`, and its MultiQC id and columns, under
+  `hicstuff.report.FORMAT_VERSION`, which a key, a column or a unit that
+  changes or goes raises. `docs/formats.md` documents every key. The report
+  reads what a run wrote, and never runs it again.
 - **A dependency's floor** in `pyproject.toml` is the oldest version CI's
   `bounds` job passes with, and its comment says why.
 - **chromokit's files are never edited**: `overrides/`,
@@ -75,6 +81,10 @@ docs/                        the site's pages; docs/cli.md is the command line's
   `COMMAND_GROUPS` in `cli.py`, and its changelog entry.
 - **Reviewing a pull request:** as a whole, against these rules; run the tests
   at its head, with the aligners installed.
+- **The report's reference:** `test_data/run/` holds what a run left in its
+  directory, and its `report.txt`, which `tests/test_report.py` compares with
+  what `hicstuff report` writes; that module's docstring says how to write
+  them again, after a change to the report made on purpose.
 - **The test data:** `test_data/` holds small files (none over 5 MB, which
   pre-commit enforces). The tests compare outputs with them byte for byte, so
   `.gitattributes` marks them binary.

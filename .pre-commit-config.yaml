@@ -3,8 +3,12 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
+      # hicstuff's own: test_data/ is compared byte for byte, and the log
+      # header that hicstuff writes ends some lines with a space.
       - id: trailing-whitespace
+        exclude: ^test_data/
       - id: end-of-file-fixer
+        exclude: ^test_data/
       - id: check-yaml
       - id: check-toml
       - id: check-json

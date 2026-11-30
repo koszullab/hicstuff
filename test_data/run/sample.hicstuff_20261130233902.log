@@ -1,0 +1,25 @@
+## hicstuff: v4.0.0 log file
+## date: 2026-11-30 23:39:02
+## cmd: hicstuff pipeline -a bwa --aligner-backend python -e DpnII -g test_data/genome/seq.fa -o test_data/run -P sample -D -d test_data/sample.reads_for.fastq.gz test_data/sample.reads_rev.fastq.gz
+## enzyme: DpnII
+## input1: test_data/sample.reads_for.fastq.gz 
+## input2: test_data/sample.reads_rev.fastq.gz
+## ref: test_data/genome/seq.fa
+## aligner: bwa mem in-process, pybwa 2.3.2 (bwa 0.7.18)
+---
+2026-11-30,23:39:02 :: INFO :: The default output format is now `.cool`. The Hi-C matrix will be generated with cooler v0.12.1 (Abdennur & Mirny, Bioinformatics 2020).
+2026-11-30,23:39:02 :: INFO :: Checking content of fastq files.
+2026-11-30,23:39:02 :: INFO :: 10000 reads found in each fastq file.
+2026-11-30,23:39:02 :: INFO :: Aligning with bwa mem in-process, pybwa 2.3.2 (bwa 0.7.18).
+2026-11-30,23:39:02 :: INFO :: bwa index not found at test_data/genome/seq.fa, building a temporary one in test_data/run/tmp/e29fa2a8/5342e9eb.
+2026-11-30,23:39:02 :: INFO :: Now separately mapping R1 and R2 reads...
+2026-11-30,23:39:03 :: INFO :: Genome digested into 564 fragments with a median length of 87.5
+2026-11-30,23:39:03 :: INFO :: 89.00% reads (single ends) mapped with Q >= 30 (17876/20000)
+2026-11-30,23:39:03 :: INFO :: 7891 pairs successfully mapped (78.91%)
+2026-11-30,23:39:03 :: INFO :: 26.8% PCR duplicates have been filtered out (2115/7891 pairs)
+2026-11-30,23:39:03 :: INFO :: 5776 pairs remaining after removing PCR duplicates
+2026-11-30,23:39:03 :: INFO :: Generating matrix from pairs file test_data/run/tmp/sample.valid_idx_pcrfree.pairs (5776 pairs in the file) 
+2026-11-30,23:39:03 :: INFO :: Fetching mapping and pairing stats
+2026-11-30,23:39:03 :: INFO :: {'Sample': 'sample', 'Total read pairs': 10000, 'Mapped reads': 17876, 'Unmapped reads': 2124, 'Recovered contacts': 7891, 'Final contacts': 5776, 'Removed contacts': 2115, 'Small contigs': 0, 'Filtered out': 0, 'Loops': 0, 'Uncuts': 0, 'Weirds': 0, 'PCR duplicates': 2115}
+2026-11-30,23:39:03 :: INFO :: The report of the run: test_data/run/sample.report.txt, test_data/run/sample.report.html, test_data/run/sample.report_mqc.yaml
+2026-11-30,23:39:03 :: INFO :: Contact map generated after 0h 0m 1s

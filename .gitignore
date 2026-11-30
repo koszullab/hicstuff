@@ -48,4 +48,6 @@ out.tsv
 # A run in the checkout, as CI's install job makes one (-o out), and logs
 out/
 *.log
+# but the log of the run that the report's tests read
+!test_data/run/*.log
 .ipynb_checkpoints

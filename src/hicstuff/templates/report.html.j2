@@ -1,0 +1,109 @@
+{#- hicstuff's report of a pipeline run, on chromokit's report kit: the kit's
+    base gives the header, the overview's cards (the MultiQC columns), the
+    Run section (report.run, report.commands), the Files section and the
+    footer; this page adds the overview's other numbers and a section per
+    subject. Its numbers are those of report.txt (hicstuff.report). -#}
+{% extends "_report/base.html.j2" %}
+{% import "_report/macros.html.j2" as kit %}
+{% set p = report.pairs %}
+{% set c = report.contacts %}
+{% set m = report.matrix %}
+{% set f = report.fragments %}
+{% set nav = [("pairs", "Pairs"), ("contacts", "Contacts"), ("matrix", "Matrix"), ("fragments", "Fragments"), ("distance-law", "Distance law")] %}
+{% macro share(value) -%}{% if value is none %}NA{% else %}{{ kit.number(value, 2) }}%{% endif %}{%- endmacro %}
+{#- A share in the pairs' table, of what: empty for a step the run did not take. -#}
+{% macro share_of(value, of) -%}{% if value is not none %}{{ kit.number(value, 2) }}% {{ of }}{% endif %}{%- endmacro %}
+{% macro bp(value) -%}{% if value is none %}NA{% else %}{{ kit.number(value) }} bp{% endif %}{%- endmacro %}
+
+{% block overview %}
+{{ super() }}
+<div class="cx-report__cards">
+  {{ kit.stat("Final pairs", kit.number(p.final_pairs), (share(p.final_pairs_pct) ~ " of the mapped pairs") if p.final_pairs_pct is not none else "the pairs the matrix is built from") }}
+  {{ kit.stat("Cis / trans", kit.number(c.cis) ~ " / " ~ kit.number(c.trans), "final pairs on one contig / on two") }}
+  {{ kit.stat("Matrix", m.format, (kit.number(m.bins) ~ " bins") if m.bins is not none else ("no matrix (--matrix none)" if m.format == "none" else "")) }}
+</div>
+{% if "plot-pairs" in figures %}{{ kit.plot("plot-pairs", "Where the mapped pairs went") }}{% endif %}
+{% endblock %}
+
+{% block sections %}
+<section id="pairs" class="cx-report__section">
+  <h2>Pairs</h2>
+  <p class="cx-report__lead">The reads and the pairs of the run, as its log counts them: the numbers <code>hicstuff stats</code> reads. <em>NA</em> is a step the run did not take: filtering without <code>-f</code>, the removal of PCR duplicates without <code>-D</code>.</p>
+  <div class="cx-report__scroll">
+  <table class="cx-table cx-report__table">
+    <thead><tr><th scope="col">Pairs</th><th scope="col" class="cx-report__num">Count</th><th scope="col" class="cx-report__num">Share</th></tr></thead>
+    <tbody>
+      <tr><td>Read pairs sequenced</td><td class="cx-report__num">{{ kit.number(p.read_pairs) }}</td><td class="cx-report__num"></td></tr>
+      <tr><td>Reads aligned (single ends)</td><td class="cx-report__num">{{ kit.number(p.reads) }}</td><td class="cx-report__num"></td></tr>
+      <tr><td>Reads mapped</td><td class="cx-report__num">{{ kit.number(p.mapped_reads) }}</td><td class="cx-report__num">{{ share_of(p.mapped_reads_pct, "of the reads") }}</td></tr>
+      <tr><td>Pairs mapped (both reads)</td><td class="cx-report__num">{{ kit.number(p.mapped_pairs) }}</td><td class="cx-report__num">{{ share_of(p.mapped_pairs_pct, "of the read pairs") }}</td></tr>
+      <tr><td>On a contig shorter than the minimum size</td><td class="cx-report__num">{{ kit.number(p.short_contig_pairs) }}</td><td class="cx-report__num"></td></tr>
+      <tr><td>Filtered out</td><td class="cx-report__num">{{ kit.number(p.filtered_pairs) }}</td><td class="cx-report__num">{{ share_of(p.filtered_pairs_pct, "of the mapped pairs") }}</td></tr>
+      <tr><td>&nbsp;&nbsp;Loops</td><td class="cx-report__num">{{ kit.number(p.loops) }}</td><td class="cx-report__num"></td></tr>
+      <tr><td>&nbsp;&nbsp;Uncuts</td><td class="cx-report__num">{{ kit.number(p.uncuts) }}</td><td class="cx-report__num"></td></tr>
+      <tr><td>&nbsp;&nbsp;Abnormal (-- and ++)</td><td class="cx-report__num">{{ kit.number(p.abnormal) }}</td><td class="cx-report__num"></td></tr>
+      <tr><td>PCR duplicates</td><td class="cx-report__num">{{ kit.number(p.duplicates) }}</td><td class="cx-report__num">{{ share_of(p.duplicates_pct, "of the mapped pairs") }}</td></tr>
+      <tr><td>Final pairs</td><td class="cx-report__num">{{ kit.number(p.final_pairs) }}</td><td class="cx-report__num">{{ share_of(p.final_pairs_pct, "of the mapped pairs") }}</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="cx-report__note">In cutsite mode the reads are aligned once digested at the ligation sites: there are more of them than twice the read pairs, and more mapped pairs than read pairs.</p>
+</section>
+
+<section id="contacts" class="cx-report__section">
+  <h2>Contacts</h2>
+  <p class="cx-report__lead">The final pairs, those the matrix is built from, read from the run's pairs file: on one contig (cis) or on two (trans).</p>
+  {{ kit.facts([
+    ("Final pairs", kit.number(c.pairs)),
+    ("Cis", kit.number(c.cis)),
+    ("Trans", kit.number(c.trans)),
+    ("Trans ratio", kit.number(c.trans_ratio, 4)),
+    ("Pairs file", report.files.pairs or "NA"),
+  ]) }}
+</section>
+
+<section id="matrix" class="cx-report__section">
+  <h2>Matrix</h2>
+  {% if m.format == "none" %}
+  <p class="cx-report__lead">The run wrote no matrix (<code>--matrix none</code>): it ends with its pairs file.</p>
+  {% else %}
+  <p class="cx-report__lead">The contact matrix of the run: its bins, one per restriction fragment unless the run binned it (<code>--binning</code>: a bin size, or the variable bins of a BED file), and its pixels, the bins' pairs with contacts.</p>
+  {{ kit.facts([
+    ("File", report.files.matrix or "NA"),
+    ("Format", m.format),
+    ("Bins", kit.number(m.bins)),
+    ("Bin size", bp(m.bin_size_bp) if m.bin_size_bp is not none else ("variable" if m.bins is not none else "NA")),
+    ("Pixels", kit.number(m.pixels)),
+    ("Contacts", kit.number(m.contacts)),
+    ("Resolutions", (m.resolutions | replace(",", ", ")) ~ " bp" if m.resolutions else "NA"),
+    ("Balanced", "NA" if m.balanced is none else ("yes" if m.balanced else "no")),
+  ]) }}
+  {% endif %}
+</section>
+
+<section id="fragments" class="cx-report__section">
+  <h2>Fragments</h2>
+  <p class="cx-report__lead">The restriction fragments of the genome{% if f.enzyme %} for <code>{{ f.enzyme }}</code>{% endif %}, or its chunks of a fixed size, and the contigs they are on.</p>
+  {{ kit.facts([
+    ("Fragments", kit.number(f.fragments)),
+    ("Median length", bp(f.median_fragment_bp)),
+    ("Mean length", bp(f.mean_fragment_bp)),
+    ("Longest", bp(f.longest_fragment_bp)),
+    ("Contigs", kit.number(f.contigs)),
+    ("Genome", kit.mbp(f.genome_bp)),
+  ]) }}
+  {% if "plot-fragments" in figures %}{{ kit.plot("plot-fragments", "Their lengths") }}{% endif %}
+</section>
+
+<section id="distance-law" class="cx-report__section">
+  <h2>Distance law</h2>
+  {% if "plot-ps" in figures %}
+  <p class="cx-report__lead">The probability of a contact between two loci of a chromosome, or of an arm, by their distance: the distance law of the run (<code>-d</code>), averaged over its {{ kit.number(report.distance_law.curves) }} chromosomes or arms{% if report.distance_law.curves <= 24 %}, each drawn faintly{% endif %}.</p>
+  {{ kit.plot("plot-ps") }}
+  <p class="cx-report__note">The distances with contacts; <code>report.txt</code> holds every distance of the curve.</p>
+  {{ kit.table("table-distance-law", tables.distance_law | selectattr("probability", "gt", 0) | list, columns.distance_law, labels={"distance_bp": "Distance (bp)", "probability": "Probability"}, file=sample ~ "_distance_law.csv", placeholder="Filter the distances") }}
+  {% else %}
+  <p class="cx-report__lead">The run computed no distance law: <code>hicstuff pipeline -d</code> computes it, and <code>hicstuff distancelaw</code> computes it from the run's pairs.</p>
+  {% endif %}
+</section>
+{% endblock %}
