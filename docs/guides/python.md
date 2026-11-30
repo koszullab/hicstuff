@@ -126,9 +126,7 @@ pc1, pc2 = hcs.compartments_sparse(chr1)
 extension:
 
 ```python
-hio.flexible_hic_saver(
-    balanced, "out/balanced", frags=frags, chroms=chroms, hic_fmt="cool"
-)
+hio.flexible_hic_saver(balanced, "out/balanced", frags=frags, chroms=chroms, hic_fmt="cool")
 # out/balanced.cool
 ```
 

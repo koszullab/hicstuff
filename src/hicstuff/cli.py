@@ -1723,7 +1723,7 @@ def _missview(
         for rec in SeqIO.parse(fasta, "fasta"):
             for i in range(len(rec.seq) - read_len):
                 fq_handle.write(
-                    f"@NS_SIM_{rec.id}_{i}\n{str(rec.seq[i : i + read_len])}\n+\n{phred}\n"
+                    f"@NS_SIM_{rec.id}_{i}\n{rec.seq[i : i + read_len]!s}\n+\n{phred}\n"
                 )
 
     if backend == "python":

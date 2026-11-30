@@ -119,9 +119,8 @@ def iterative_align(
     # Bowtie only accepts uncompressed fastq: uncompress it into a temp file
     if program == "bowtie2" and hio.is_compressed(fq_in):
         uncomp_path = join(tmp_dir, os.path.basename(fq_in) + ".tmp")
-        with hio.read_compressed(fq_in) as inf:
-            with open(uncomp_path, "w") as uncomp:
-                st.copyfileobj(inf, uncomp)
+        with hio.read_compressed(fq_in) as inf, open(uncomp_path, "w") as uncomp:
+            st.copyfileobj(inf, uncomp)
     else:
         uncomp_path = fq_in
 
@@ -161,7 +160,7 @@ def iterative_align(
                 size=int(n), again="" if first_round else " again"
             )
         )
-        iter_out += [join(tmp_dir, f"trunc_{str(n)}.bam")]
+        iter_out += [join(tmp_dir, f"trunc_{n!s}.bam")]
         # Generate a temporary input fastq file with the n first nucleotids
         # of the reads.
         truncated_reads = _truncate_reads(tmp_dir, uncomp_path, remaining_reads, n, first_round)
@@ -225,7 +224,7 @@ def iterative_align(
         stdin=map_process.stdout,
     )
     map_process.wait()
-    iter_out += [join(tmp_dir, f"trunc_{str(n)}.bam")]
+    iter_out += [join(tmp_dir, f"trunc_{n!s}.bam")]
     remaining_reads = _filter_bamfile(temp_alignment, iter_out[-1], min_qual)
 
     # Report unaligned reads as well

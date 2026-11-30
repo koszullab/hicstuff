@@ -9,22 +9,22 @@ import os
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
-import glob  # noqa: E402
-import shutil  # noqa: E402
-import subprocess as sp  # noqa: E402
+import glob
+import shutil
+import subprocess as sp
 
-import matplotlib  # noqa: E402
+import matplotlib
 
 matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt  # noqa: E402
-import pytest  # noqa: E402
+import matplotlib.pyplot as plt
+import pytest
 
-import hicstuff.bwamem as hbm  # noqa: E402
-import hicstuff.io as hio  # noqa: E402
-import hicstuff.log as hcl  # noqa: E402
-import hicstuff.pipeline as hpi  # noqa: E402
-from tests import synthetic as syn  # noqa: E402
+import hicstuff.bwamem as hbm
+import hicstuff.io as hio
+import hicstuff.log as hcl
+import hicstuff.pipeline as hpi
+from tests import synthetic as syn
 
 ALIGNERS = ("bowtie2", "bwa", "minimap2")
 MAPPINGS = ("normal", "iterative", "cutsite")

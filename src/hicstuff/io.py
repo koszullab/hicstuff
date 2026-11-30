@@ -551,7 +551,7 @@ def to_dade_matrix(M, annotations=None, filename=None):
     if filename:
         try:
             np.savetxt(filename, A, fmt="%i")
-            logger.info(f"I saved input matrix in dade format as {str(filename)}")
+            logger.info(f"I saved input matrix in dade format as {filename!s}")
         except ValueError as e:
             logger.warning("I couldn't save input matrix.")
             logger.warning(str(e))
@@ -673,7 +673,7 @@ def dade_to_graal(
     elif bin_type == '"BIN"':
         logger.info("I detected fixed size binning")
     else:
-        logger.warning(f"Sorry, I don't understand this matrix's binning: I read {str(bin_type)}")
+        logger.warning(f"Sorry, I don't understand this matrix's binning: I read {bin_type!s}")
 
     header_data = [
         header_elt.replace("'", "").replace('"', "").replace("\n", "").split("~")
