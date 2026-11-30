@@ -1,0 +1,42 @@
+# GitHub shows this file as "Cite this repository", and Zenodo reads it for
+# each release (CONVENTIONS.md § 17). bump-my-version updates version and
+# date-released.
+#
+# hicstuff's own: the authors are those of the citation that the README and
+# docs/citation.md give (Zenodo's record of v2.3.1), then the authors that
+# pyproject.toml adds. Zenodo takes a release's creators from this list.
+# The Zenodo concept DOI goes in `doi` once it is known which of the three in
+# use is that DOI (10.5281/zenodo.2620608, .4066363, .4066351).
+cff-version: 1.2.0
+message: "If you use hicstuff, please cite it as below."
+type: software
+title: "hicstuff"
+abstract: "General purpose stuff to generate and handle Hi-C data in its simplest form."
+version: "4.0.0"
+date-released: "2026-11-23"
+license: "BSD-3-Clause"
+repository-code: "https://github.com/koszullab/hicstuff"
+url: "https://koszullab.github.io/hicstuff/"
+keywords:
+  - "hi-c"
+  - "genomics"
+  - "bioinformatics"
+authors:
+  - family-names: "Matthey-Doret"
+    given-names: "Cyril"
+  - family-names: "Baudry"
+    given-names: "Lyam"
+  - family-names: "Bignaud"
+    given-names: "Amaury"
+  - family-names: "Cournac"
+    given-names: "Axel"
+  - family-names: "Montagne"
+    given-names: "Rémi"
+  - family-names: "Guiglielmoni"
+    given-names: "Nadège"
+  - family-names: "Foutel-Rodier"
+    given-names: "Théo"
+  - family-names: "Scolari"
+    given-names: "Vittore F."
+  - family-names: "Serizay"
+    given-names: "Jacques"
