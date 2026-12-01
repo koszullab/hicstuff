@@ -2,14 +2,19 @@ name: Release
 
 # CONVENTIONS.md § 14, on a tag vX.Y.Z, which `uv run bump-my-version bump
 # minor` (or patch, or major) makes and `git push --follow-tags` pushes:
-#   1. CI on the tagged commit;
-#   2. the sdist and the wheel built and checked: the tag is v + the wheel's
+#   1. the sdist and the wheel built and checked: the tag is v + the wheel's
 #      version, the changelog has its section, the wheel installs and runs;
-#   3. PyPI, by trusted publishing;
-#   4. the GitHub release, its notes the changelog's section;
-#   5. the image, built from the released wheel, tested, then pushed.
+#   2. PyPI, by trusted publishing;
+#   3. the GitHub release, its notes the changelog's section;
+#   4. the image, built from the released wheel, tested, then pushed.
 # Run by hand on an existing tag (Run workflow, then the tag), it builds and
 # checks everything again, and publishes nothing.
+#
+# hicstuff's own: unlike § 14's step 1, the release does not run CI on the
+# tag again. CI's macOS jobs wait for koszullab's macOS runners, which kept
+# 4.1.0 from being released for hours: a job that gets none is cancelled,
+# and the release stopped with it. A release is tagged from a master whose
+# CI, the same tree but for the version, is green.
 on:
   push:
     tags: ["v*"]
@@ -24,18 +29,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci:
-    name: CI on the tag
-    # ./…, GitHub's documented form, which actionlint checks; zizmor suggests $/…, which it does not take.
-    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
-    permissions:
-      contents: read
-    secrets:
-      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
   build:
     name: Build and verify
-    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
