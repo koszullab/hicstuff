@@ -123,6 +123,26 @@ def hide_tools(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture
+def failing_sort(tmp_path_factory, monkeypatch):
+    """A sort first on PATH that fails, before it reads its input, for the
+    rest of the test. sort_pairs runs it as GNU sort, which its --version
+    names. A failure cannot be had from every system's sort alike: GNU sort
+    refuses an invalid buffer size (-S), BSD sort, macOS's, accepts one.
+    """
+    directory = tmp_path_factory.mktemp("failing_sort")
+    script = directory / "sort"
+    script.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "--version" ]; then echo "sort (GNU coreutils) 9.4"; exit 0; fi\n'
+        "exit 2\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.delenv(hio.SORT_ENV, raising=False)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ.get('PATH', '')}")
+    return script
+
+
+@pytest.fixture
 def no_pybwa(monkeypatch):
     """Make hicstuff find pybwa not installed, for the rest of the test."""
     import hicstuff.bwamem as hbm

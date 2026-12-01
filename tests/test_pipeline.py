@@ -137,15 +137,13 @@ def test_sort_and_compress_pairs(tmp_path, hide_tools, compressor):
         assert f.read(16)[12:14] == b"BC"
 
 
-@pytest.mark.needs("sort")
-def test_sort_pairs_failure_raises(tmp_path):
+def test_sort_pairs_failure_raises(tmp_path, failing_sort):
     """A failing UNIX sort must raise instead of leaving a truncated file."""
     with pytest.raises(RuntimeError, match="Sorting pairs"):
         hio.sort_pairs(
             PAIRS_FILE,
             str(tmp_path / "out.pairs"),
             keys=["chr1", "pos1"],
-            buffer="not_a_size",
         )
 
 

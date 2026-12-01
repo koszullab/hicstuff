@@ -710,6 +710,11 @@ def test_check_fastq_entries_counts_damaged_gzip_as_zcat(damage, tmp_path, hide_
     `zcat | wc -l` counted them."""
     if shutil.which("zcat") is None or shutil.which("wc") is None:
         pytest.skip("zcat and wc are needed to compare with")
+    # macOS's zcat is compress's, which reads .Z files, not gzip
+    probe = tmp_path / "probe.gz"
+    probe.write_bytes(gzip.compress(b"x\n"))
+    if sp.run(["zcat", str(probe)], capture_output=True).stdout != b"x\n":
+        pytest.skip("this zcat does not read gzip, as GNU zcat does: nothing to compare with")
     data = gzip.compress(_fastq_text(10_000).encode(), mtime=0)
     if damage == "truncated":
         data = data[: len(data) * 2 // 3]
