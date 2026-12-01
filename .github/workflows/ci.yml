@@ -327,3 +327,42 @@ jobs:
           done
           rm -r "$out"
           exit $status
+
+  # CONVENTIONS.md § 22: hicstuff's tests against metacooler's default branch,
+  # every week and by hand, allowed to fail: the early warning of a change in
+  # metacooler that breaks hicstuff, before metacooler releases it.
+  # metacooler's repository is public: no token is needed.
+  metacooler:
+    name: With metacooler's default branch
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Its default branch, which the checkout takes when given no ref
+      - uses: actions/checkout@v7
+        with:
+          repository: js2264/metacooler
+          path: metacooler-default-branch
+          persist-credentials: false
+
+      - name: The programs the tests run
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bowtie2 bwa minimap2 samtools tabix
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: The locked environment, with metacooler's default branch
+        run: |
+          uv sync --locked
+          uv pip install ./metacooler-default-branch
+          uv pip list | grep -i '^metacooler '
+
+      # --no-sync: plain `uv run` would put the locked metacooler back.
+      - name: The tests
+        run: uv run --no-sync pytest -q --no-cov

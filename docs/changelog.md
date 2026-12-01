@@ -60,6 +60,9 @@ follow [semantic versioning](https://semver.org).
   this changelog, with the sdist and the wheel. The image,
   `ghcr.io/koszullab/hicstuff`, is published for linux/arm64 as well as
   linux/amd64. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+- CI runs hicstuff's tests every week against metacooler's default branch, an
+  early warning of a change there that would break hicstuff, before
+  metacooler releases it. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
 - `CITATION.cff`: GitHub's *Cite this repository* gives hicstuff's citation,
   and Zenodo reads it at each release. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
 
