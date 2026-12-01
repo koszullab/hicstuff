@@ -6,6 +6,8 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+## [4.1.0] - 2026-12-01
+
 ### Breaking changes
 
 - From 50,000 contigs in the map, `hicstuff pipeline --binning` without
