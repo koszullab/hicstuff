@@ -98,7 +98,9 @@ every push to `master` deploys it
 
 ## Releasing
 
-From an up-to-date `master` with green CI:
+From an up-to-date `master` with green CI, the release's only test: it does
+not run CI on the tag again, as macOS runners are sometimes too scarce for
+it to finish.
 
 ```bash
 uv run bump-my-version bump minor     # or patch, or major
@@ -112,7 +114,7 @@ bump-my-version sets the version (`pyproject.toml` and `uv.lock`,
 `uv run bump-my-version bump minor --dry-run -vv`.
 
 The tag starts [release.yml](https://github.com/koszullab/hicstuff/blob/master/.github/workflows/release.yml):
-CI on the tag; the sdist and the wheel built and checked (the tag is `v`
+the sdist and the wheel built and checked (the tag is `v`
 and the wheel's version, the changelog has its section, the wheel installs
 and runs); PyPI, by trusted publishing; the GitHub release, its notes the
 changelog's section; and the image, `ghcr.io/koszullab/hicstuff`, built
