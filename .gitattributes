@@ -1,0 +1,22 @@
+# CONVENTIONS.md § 5.
+* text=auto eol=lf
+
+# Binary test data.
+*.cool binary
+*.mcool binary
+*.metacool binary
+*.mmetacool binary
+*.h5 binary
+*.gz binary
+*.bt2 binary
+# hicstuff's own: the tests compare outputs with these files byte for byte,
+# whatever their line endings.
+test_data/** binary
+
+# Written by tools, not by hand.
+uv.lock linguist-generated
+# chromokit's kits, copied as they are (chromokit.json lists them).
+src/hicstuff/_report/** linguist-vendored
+overrides/** linguist-vendored
+docs/stylesheets/chromokit.css linguist-vendored
+docs/javascripts/chromokit.js linguist-vendored

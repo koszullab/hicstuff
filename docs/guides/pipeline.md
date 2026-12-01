@@ -128,6 +128,7 @@ instaGRAAL's file names:
 | Pairs | `valid_idx.pairs.gz` | `sample.valid_idx.pairs.gz` | always |
 | Distance law | `distance_law.txt` | `sample.distance_law.txt` | with `--distance-law` |
 | Plots | `plots/*.pdf` | `plots/sample_*.pdf` | with `--plot` |
+| Report | `hicstuff.report.txt`, `.report_mqc.yaml`, `.report.html` | `sample.report.txt`, … | always |
 
 `<date>` is the time the run started, as `YYYYmmddHHMMSS`, so a log never
 replaces another. The pairs file holds the pairs the map is built from: it is
@@ -364,3 +365,26 @@ Final contacts:     7,891 (100.0% of all contacts)
 | Filtered out | The pairs removed by `--filter`: loops, uncuts and weirds |
 | PCR duplicates | The pairs removed by `--duplicates` |
 | Final contacts | The pairs in the contact map |
+
+## The report
+
+At its end, the run writes its report, from what it wrote: its numbers in
+`<prefix>.report.txt`, for scripts; its row of [MultiQC](https://multiqc.info)'s
+General Statistics table in `<prefix>.report_mqc.yaml` (read pairs, the share
+of the reads mapped, PCR duplicates and the trans ratio); and a page,
+`<prefix>.report.html`, with the run's pairs, from the reads to the final
+pairs, its contacts on one contig or on two, its matrix, its fragments, its
+distance law, its parameters and links to its outputs.
+[The report of a run](../formats.md#the-report-of-a-run) documents every
+number.
+
+`hicstuff report` writes it again from the run's directory, which it only
+reads: for a run of an earlier version, under another name (`--prefix`), or
+elsewhere (`--outdir`). MultiQC gathers the reports of several runs into one
+table:
+
+```bash
+hicstuff report runs/S1/ -o reports/
+hicstuff report runs/S2/ -o reports/
+multiqc reports/
+```

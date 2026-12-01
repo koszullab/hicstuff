@@ -1,6 +1,7 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
-build-backend = "setuptools.build_meta"
+# 1.27 is the first hatchling that writes PEP 639 license metadata.
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "hicstuff"
@@ -15,49 +16,67 @@ authors = [
     { name = "Cyril Matthey-Doret", email = "cyril.matthey-doret@pasteur.fr" },
     { name = "Lyam Baudry", email = "lyam.baudry@pasteur.fr" },
 ]
+maintainers = [
+    { name = "Jacques Serizay", email = "jacques.serizay@pasteur.fr" },
+]
+keywords = ["hi-c", "genomics", "bioinformatics"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
-    "Programming Language :: Python",
-    "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
+    # hicstuff's own: it draws contact maps and distance laws.
     "Topic :: Scientific/Engineering :: Visualization",
-    "Operating System :: POSIX",
-    "Operating System :: Unix",
+    "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
 ]
+# Every runtime dependency has a floor, and every floor a reason, the oldest
+# version the bounds job passes with (CONVENTIONS.md § 3).
 dependencies = [
-    "numpy",
-    "scipy",
-    "pandas>=1.5.0",
-    "matplotlib>=3.4.0",
-    "rich-click>=1.7",
-    "biopython",
+    "metacooler>=0.4.0",
+    # metacooler 0.4.0's own floors: no older version installs beside it.
+    "click>=8.1",
+    "cooler>=0.10",
+    "matplotlib>=3.7",
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "rich-click>=1.9",
+    "scipy>=1.10",
+    # Bio.SeqUtils.gc_fraction, which hicstuff calls, came in 1.80.
+    "biopython>=1.80",
+    # pandas 2.0's own floor.
+    "python-dateutil>=2.8.2",
     # pybwa links pysam's internals, and fails to import with pysam 0.22.
     # 2.3 builds bwa indexes with methods off by one, which hicstuff works around.
     "pybwa>=2.3.2,<2.4",
-    "pysam>=0.23",
-    "cooler",
-    "click>=8.0",
-    "python-dateutil",
-    "metacooler>=0.4.0",
+    # pybwa 2.3.2 fails to import with pysam 0.23.0 and 0.23.1, which lack
+    # _AlignedSegment_Cache.
+    "pysam>=0.23.2",
+    # The report of a run (hicstuff report): its page, and its MultiQC file
+    # (CONVENTIONS.md § 12).
+    "jinja2>=3.1",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
+# Optional runtime features only, never tools (CONVENTIONS.md § 2).
+
+[dependency-groups]
+# Never published (CONVENTIONS.md § 2): `uv sync` installs dev, and
+# `uv run --only-group docs …` the docs alone.
 dev = [
-    "pytest>=7.0",
-    "pytest-cov>=4.0",
-    "ruff>=0.4",
-    "pre-commit>=3.0",
-    "ipython>=8.12.3",
     "bump-my-version>=1.2",
+    "diff-cover>=9",
+    "pre-commit>=4",
+    "pytest>=8",
+    "pytest-cov>=6",
+    "ruff>=0.17.6",
+    "ty>=0.0.38",
 ]
 docs = [
     "zensical>=0.0.43",
@@ -66,7 +85,7 @@ docs = [
 
 [project.urls]
 Homepage = "https://github.com/koszullab/hicstuff"
-Documentation = "https://koszullab.github.io/hicstuff"
+Documentation = "https://koszullab.github.io/hicstuff/"
 Repository = "https://github.com/koszullab/hicstuff"
 Changelog = "https://koszullab.github.io/hicstuff/changelog/"
 Issues = "https://github.com/koszullab/hicstuff/issues"
@@ -74,11 +93,91 @@ Issues = "https://github.com/koszullab/hicstuff/issues"
 [project.scripts]
 hicstuff = "hicstuff.cli:cli"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.hatch.build.targets.wheel]
+packages = ["src/hicstuff"]
 
-[tool.setuptools.package-data]
-hicstuff = ["*"]
+[tool.hatch.build.targets.sdist]
+# The sources, the tests and their data, README, LICENSE, CITATION.cff and the
+# changelog: what packagers build and test from. Repository tooling and media
+# stay out.
+exclude = [
+    "/.github",
+    "/uv.lock",
+    "/.pre-commit-config.yaml",
+    "/Makefile",
+    "/AGENTS.md",
+    "/benchmarks",
+    "/docs/images",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+# chromokit's report kit, linted and formatted in chromokit.
+extend-exclude = ["src/hicstuff/_report"]
+
+[tool.ruff.lint]
+# An explicit list, so that upgrading ruff never changes the rules.
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = [
+    "E501",  # the formatter wraps code; long strings and docstrings are allowed
+    # hicstuff's own: zip() without strict= (49 calls). strict=True would
+    # raise where lengths differ, a change of behaviour.
+    "B905",
+    # hicstuff's own: what SIM and RUF found in the code when they were turned
+    # on, which ruff fixes only unsafely or not at all, while the move to the
+    # conventions changes no behaviour (MIGRATION.md, ground rule 2). Each rule
+    # leaves this list with the pull request that fixes it by hand.
+    "RUF005",  # 18: [*a, b] rather than a + [b]
+    "RUF007",  # 2: itertools.pairwise
+    "RUF015",  # 1: next(iter(...)) rather than [...][0]
+    "RUF043",  # 8: pytest.raises(match=...) patterns, raw or escaped
+    "RUF046",  # 2: int() of an int
+    "RUF059",  # 13: unpacked variables never used
+    "SIM102",  # 1: nested ifs
+    "SIM105",  # 6: contextlib.suppress
+    "SIM108",  # 5: if-else blocks as expressions
+    "SIM110",  # 1: any() rather than a loop
+    "SIM113",  # 1: enumerate()
+    "SIM115",  # 19: open() without a context manager
+    "SIM117",  # 2: nested with statements
+]
+# hicstuff's own: the en dash of a range, in help (0–1).
+allowed-confusables = ["–"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ty.src]
+# chromokit's report kit, type-checked in chromokit.
+exclude = ["src/hicstuff/_report"]
+
+[tool.pytest.ini_options]
+minversion = "8"
+testpaths = ["tests"]
+xfail_strict = true
+addopts = [
+    "-ra",
+    "--strict-config",
+    "--strict-markers",
+    "--cov=hicstuff",
+    "--cov-report=term-missing",
+    "--cov-report=xml",
+]
+
+[tool.coverage.run]
+omit = [
+    # chromokit's report kit is tested in chromokit.
+    "*/hicstuff/_report/*",
+    # hicstuff's own: _misc.py is archived experimental code that is no longer
+    # supported.
+    "*/hicstuff/_misc.py",
+]
+
+[tool.coverage.report]
+# hicstuff's own: the suite fails under 85 %. It covers 88 % without the
+# aligners, as on CI's macOS leg, where the tests that need them skip.
+fail_under = 85
 
 [tool.bumpversion]
 current_version = "4.0.0"
@@ -88,8 +187,8 @@ tag_name = "v{new_version}"
 message = "chore(release): v{new_version}"
 allow_dirty = false
 
-# Each entry pins the hicstuff version only: the `name = "hicstuff"` anchor
-# keeps the search off `current_version` above and off other packages in uv.lock.
+# The package's own entries: the name anchors the search, keeping it off
+# current_version above and off the other packages of uv.lock.
 [[tool.bumpversion.files]]
 filename = "pyproject.toml"
 search = "name = \"hicstuff\"\nversion = \"{current_version}\""
@@ -100,50 +199,25 @@ filename = "uv.lock"
 search = "name = \"hicstuff\"\nversion = \"{current_version}\""
 replace = "name = \"hicstuff\"\nversion = \"{new_version}\""
 
-# The version the documentation's header and footer show.
 [[tool.bumpversion.files]]
+# The version the documentation's header and footer show.
 filename = "zensical.toml"
 search = 'release = "{current_version}"'
 replace = 'release = "{new_version}"'
 
-# Turns the accumulated "Unreleased" entries into a dated section for this
-# version, and opens an empty "Unreleased" above it for the next changes.
 [[tool.bumpversion.files]]
+# The Unreleased entries become this version's section, under a fresh Unreleased.
 filename = "docs/changelog.md"
 search = "## Unreleased"
-replace = "## Unreleased\n\n## {new_version} - {now:%Y-%m-%d}"
+replace = "## Unreleased\n\n## [{new_version}] - {now:%Y-%m-%d}"
 
 [[tool.bumpversion.files]]
-filename = "Dockerfile"
-search = "LABEL Name=hicstuff Version={current_version}"
-replace = "LABEL Name=hicstuff Version={new_version}"
+filename = "CITATION.cff"
+search = 'version: "{current_version}"'
+replace = 'version: "{new_version}"'
 
-[tool.ruff]
-line-length = 100
-target-version = "py310"
-
-[tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B"]
-ignore = [
-    "E501",   # line-length handled by formatter
-    "B008",   # function calls in default args
-    "UP007",  # X | Y union syntax (py3.10+)
-    "UP006",  # use `type` instead of `Type` (py3.9+)
-    "UP035",  # import `Dict`, `List`... from `typing` (py3.9+), as UP006
-    "B905",   # `zip()` without an explicit `strict=` (py3.10+)
-]
-
-[tool.ruff.format]
-quote-style = "double"
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-
-[tool.coverage.run]
-source = ["hicstuff"]
-# _misc.py is archived experimental code that is no longer supported.
-omit = ["*/tests/*", "*/hicstuff/_misc.py"]
-
-[tool.coverage.report]
-show_missing = true
-fail_under = 85
+[[tool.bumpversion.files]]
+filename = "CITATION.cff"
+regex = true
+search = 'date-released: "\d{{4}}-\d{{2}}-\d{{2}}"'
+replace = 'date-released: "{now:%Y-%m-%d}"'

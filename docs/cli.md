@@ -78,6 +78,10 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 | `-t, --threads` | `1` | Threads, and processes for balancing. |
 | `-F, --force` | off | Replace the outputs and temporary files that exist. |
 
+At its end, the run writes its report beside its outputs, as
+[`report`](#report) does: `<prefix>.report.txt`, `<prefix>.report_mqc.yaml`
+and `<prefix>.report.html`, or `hicstuff.report.*` without `--prefix`.
+
 ```bash
 # Reads to a fragment-level cool, in the recommended mapping mode
 hicstuff pipeline -m 5spm -e DpnII -g genome.fa -o out/ R1.fq.gz R2.fq.gz
@@ -413,3 +417,37 @@ Final contacts:     7,891 (100.0% of all contacts)
 A log of a run started from pairs holds no alignment statistics, and `stats`
 stops with an error. [Running the pipeline](guides/pipeline.md#reading-the-log)
 explains each line.
+
+### `report` { #report }
+
+Write the report of a pipeline run: its numbers, its row of MultiQC's General
+Statistics table, and a page to read it with. It reads what the run left in
+its directory, and never runs it again: its log (the numbers `stats` reads),
+its final pairs, its matrix, its fragments and its distance law. `pipeline`
+writes it at its end. **API:** `hicstuff.report.write_report`. **Format:**
+[The report of a run](formats.md#the-report-of-a-run).
+
+```console
+hicstuff report [OPTIONS] RUN_DIR
+```
+
+`RUN_DIR` is the run's output directory, the `--outdir` of `pipeline`. The
+report's files are `<sample>.report.txt`, `<sample>.report_mqc.yaml` and
+`<sample>.report.html`, `<sample>` being the run's prefix, or `hicstuff` for a
+run without one.
+
+| Option | Default | Description |
+|---|---|---|
+| `-l, --log` | the newest log in `RUN_DIR` | The run's log, `<prefix>.hicstuff_<date>.log` or `hicstuff_<date>.log`: the run to report, when several are in one directory. |
+| `-p, --prefix` | the run's prefix, or `hicstuff` | The sample's name, which names the report's files and its MultiQC row. |
+| `-o, --outdir` | `RUN_DIR` | Directory of the report, made if missing. Its page links to the run's outputs from there. |
+
+```bash
+# The report of a run, again
+hicstuff report out/
+
+# The reports of several runs, then one MultiQC table of their numbers
+hicstuff report runs/S1/ -o reports/
+hicstuff report runs/S2/ -o reports/
+multiqc reports/
+```

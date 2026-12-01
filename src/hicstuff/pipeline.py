@@ -38,6 +38,7 @@ import hicstuff.filter as hcf
 import hicstuff.io as hio
 import hicstuff.iteralign as hci
 import hicstuff.log as hcl
+import hicstuff.report as hrep
 import hicstuff.stats as hcs
 from hicstuff import __version__
 from hicstuff.log import logger
@@ -1655,6 +1656,7 @@ def full_pipeline(
     skip_count=False,
     aligner_backend=None,
     cmd=None,
+    report=True,
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -1793,6 +1795,12 @@ def full_pipeline(
     cmd : str
         The command line that ran the pipeline, written to the log header after
         the date. None leaves it out.
+    report : bool
+        Write the report of the run at its end, in out_dir:
+        <prefix>.report.txt, <prefix>.report_mqc.yaml and
+        <prefix>.report.html, or hicstuff.report.* without a prefix (see
+        hicstuff.report). An existing report is refused when the run starts,
+        as its other outputs are, unless force is set.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -1978,6 +1986,12 @@ def full_pipeline(
 
     # Define temporary file names
     log_file = _out_file("hicstuff_" + now + ".log")
+    # The report, written at the end of the run: one that exists is refused
+    # now, as the other outputs are, rather than once the run is done
+    if report:
+        for path in hrep.report_paths(out_dir, prefix or hrep.UNNAMED):
+            if not force and os.path.lexists(path):
+                raise OSError(f"Output file {path} already exists. Use --force to overwrite")
     bam1 = _tmp_file("for.bam")
     bam2 = _tmp_file("rev.bam")
     pairs = _tmp_file("valid.pairs")
@@ -2554,4 +2568,22 @@ def full_pipeline(
     end_time = datetime.now()
     duration = relativedelta(end_time, start_time)
     made = "Pairs" if mat_fmt == "none" else "Contact map"
+    # The report of the run, from what it wrote, as hicstuff report writes it,
+    # before the log's last line. A report that fails leaves the run's outputs
+    # as they are, and hicstuff report writes it again.
+    if report:
+        try:
+            hrep.write_report(
+                out_dir,
+                log=log_file,
+                sample=prefix or None,
+                force=True,
+                duration_s=int((end_time - start_time).total_seconds()),
+            )
+        except Exception as error:
+            logger.error(
+                "The report of the run failed: %s. `hicstuff report %s` writes it again.",
+                error,
+                out_dir,
+            )
     logger.info(f"{made} generated after {duration.hours}h {duration.minutes}m {duration.seconds}s")

@@ -43,7 +43,6 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -73,14 +72,14 @@ class SimParams:
 
     seed: int = 1984
     n_chroms: int = 3
-    chrom_len_range: Tuple[int, int] = (10_000, 30_000)
-    gc_range: Tuple[float, float] = (0.40, 0.60)
+    chrom_len_range: tuple[int, int] = (10_000, 30_000)
+    gc_range: tuple[float, float] = (0.40, 0.60)
     #: Distance between consecutive DpnII sites (= DpnII fragment length).
-    dpnii_spacing: Tuple[int, int] = (150, 600)
+    dpnii_spacing: tuple[int, int] = (150, 600)
     #: Distance between consecutive HindIII sites.
-    hindiii_spacing: Tuple[int, int] = (2_500, 6_000)
+    hindiii_spacing: tuple[int, int] = (2_500, 6_000)
     n_pairs: int = 6_000
-    read_len_range: Tuple[int, int] = (50, 100)
+    read_len_range: tuple[int, int] = (50, 100)
     #: Maximum distance between a read's far end and the ligation junction.
     max_half_insert: int = 400
     #: Exponent of the contact probability decay, P(s) ~ s ** -alpha.
@@ -108,20 +107,20 @@ class SyntheticLibrary:
     reads1: Path
     reads2: Path
     truth_path: Path
-    chroms: Dict[str, str]
+    chroms: dict[str, str]
     #: 0-based positions of the first base of each recognition site.
-    sites: Dict[str, Dict[str, np.ndarray]]
+    sites: dict[str, dict[str, np.ndarray]]
     truth: pd.DataFrame = field(repr=False)
 
     @property
-    def chrom_names(self) -> List[str]:
+    def chrom_names(self) -> list[str]:
         return list(self.chroms)
 
     @property
-    def chrom_sizes(self) -> Dict[str, int]:
+    def chrom_sizes(self) -> dict[str, int]:
         return {name: len(seq) for name, seq in self.chroms.items()}
 
-    def boundaries(self, enzymes="DpnII") -> Dict[str, np.ndarray]:
+    def boundaries(self, enzymes="DpnII") -> dict[str, np.ndarray]:
         """Fragment boundaries (0, cut positions..., chrom length) per chromosome.
 
         ``enzymes`` is an enzyme name or a list of names (cut sites are merged).
@@ -145,7 +144,7 @@ class SyntheticLibrary:
                 rows.append((i + 1, chrom, int(start), int(end), int(end - start)))
         return pd.DataFrame(rows, columns=["id", "chrom", "start_pos", "end_pos", "size"])
 
-    def frag_offsets(self, enzymes="DpnII") -> Dict[str, int]:
+    def frag_offsets(self, enzymes="DpnII") -> dict[str, int]:
         """Global index of the first fragment of each chromosome."""
         offsets, total = {}, 0
         for chrom, bounds in self.boundaries(enzymes).items():
@@ -163,12 +162,12 @@ class SyntheticLibrary:
 # ---------------------------------------------------------------------------
 
 
-def _random_seq(rng: np.random.Generator, length: int, gc: float) -> List[str]:
+def _random_seq(rng: np.random.Generator, length: int, gc: float) -> list[str]:
     probs = [(1 - gc) / 2, gc / 2, gc / 2, (1 - gc) / 2]
     return list(rng.choice(_BASES, size=length, p=probs))
 
 
-def _erase_motifs(rng: np.random.Generator, seq: List[str], motifs: List[str]) -> None:
+def _erase_motifs(rng: np.random.Generator, seq: list[str], motifs: list[str]) -> None:
     """Mutate ``seq`` in place until none of ``motifs`` occurs, including
     occurrences wrapping around the end (Bio.Restriction searches circularly)."""
     pattern = re.compile("|".join(motifs))
@@ -186,8 +185,8 @@ def _erase_motifs(rng: np.random.Generator, seq: List[str], motifs: List[str]) -
 
 
 def _place_sites(
-    rng: np.random.Generator, length: int, spacing: Tuple[int, int], margin: int
-) -> List[int]:
+    rng: np.random.Generator, length: int, spacing: tuple[int, int], margin: int
+) -> list[int]:
     """Positions separated by a random distance in ``spacing``."""
     positions = []
     pos = int(rng.integers(spacing[0], spacing[1] + 1))
@@ -263,7 +262,7 @@ class _Sampler:
         """Local index of the fragment containing 0-based ``pos``."""
         return int(np.searchsorted(self.bounds[chrom], pos, side="right") - 1)
 
-    def _frag_span(self, chrom: str, idx: int) -> Tuple[int, int]:
+    def _frag_span(self, chrom: str, idx: int) -> tuple[int, int]:
         b = self.bounds[chrom]
         return int(b[idx]), int(b[idx + 1])
 
@@ -271,7 +270,7 @@ class _Sampler:
         lo = self.p.read_len_range[0] if lo is None else lo
         return int(self.rng.integers(lo, self.p.read_len_range[1] + 1))
 
-    def _ends(self, chrom: str, idx: int) -> List[str]:
+    def _ends(self, chrom: str, idx: int) -> list[str]:
         """Ligatable ends of a fragment (chromosome ends are not cut sites)."""
         ends = []
         if idx > 0:
@@ -457,7 +456,7 @@ def _write_fastq(path: Path, records) -> None:
             fq.write(f"@{name}\n{seq}\n+\n{'I' * len(seq)}\n".encode())
 
 
-def _write_fasta(path: Path, chroms: Dict[str, str], width: int = 60) -> None:
+def _write_fasta(path: Path, chroms: dict[str, str], width: int = 60) -> None:
     with open(path, "w") as fa:
         for name, seq in chroms.items():
             fa.write(f">{name}\n")

@@ -9,22 +9,22 @@ import os
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
-import glob  # noqa: E402
-import shutil  # noqa: E402
-import subprocess as sp  # noqa: E402
+import glob
+import shutil
+import subprocess as sp
 
-import matplotlib  # noqa: E402
+import matplotlib
 
 matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt  # noqa: E402
-import pytest  # noqa: E402
+import matplotlib.pyplot as plt
+import pytest
 
-import hicstuff.bwamem as hbm  # noqa: E402
-import hicstuff.io as hio  # noqa: E402
-import hicstuff.log as hcl  # noqa: E402
-import hicstuff.pipeline as hpi  # noqa: E402
-from tests import synthetic as syn  # noqa: E402
+import hicstuff.bwamem as hbm
+import hicstuff.io as hio
+import hicstuff.log as hcl
+import hicstuff.pipeline as hpi
+from tests import synthetic as syn
 
 ALIGNERS = ("bowtie2", "bwa", "minimap2")
 MAPPINGS = ("normal", "iterative", "cutsite")
@@ -120,6 +120,26 @@ def hide_tools(tmp_path_factory, monkeypatch):
         return shadow
 
     return _hide
+
+
+@pytest.fixture
+def failing_sort(tmp_path_factory, monkeypatch):
+    """A sort first on PATH that fails, before it reads its input, for the
+    rest of the test. sort_pairs runs it as GNU sort, which its --version
+    names. A failure cannot be had from every system's sort alike: GNU sort
+    refuses an invalid buffer size (-S), BSD sort, macOS's, accepts one.
+    """
+    directory = tmp_path_factory.mktemp("failing_sort")
+    script = directory / "sort"
+    script.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "--version" ]; then echo "sort (GNU coreutils) 9.4"; exit 0; fi\n'
+        "exit 2\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.delenv(hio.SORT_ENV, raising=False)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ.get('PATH', '')}")
+    return script
 
 
 @pytest.fixture

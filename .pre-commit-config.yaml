@@ -1,18 +1,24 @@
+# CONVENTIONS.md § 5. ruff's rev is the ruff of uv.lock: CI's lint job fails when they differ.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
+      # hicstuff's own: test_data/ is compared byte for byte, and the log
+      # header that hicstuff writes ends some lines with a space.
       - id: trailing-whitespace
+        exclude: ^test_data/
       - id: end-of-file-fixer
+        exclude: ^test_data/
       - id: check-yaml
       - id: check-toml
+      - id: check-json
       - id: check-merge-conflict
       - id: debug-statements
-
+      - id: check-added-large-files
+        args: [--maxkb=5000]
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.11.8
+    rev: v0.17.6
     hooks:
+      - id: ruff-check
+        args: [--fix]
       - id: ruff-format
-        args: [--exit-non-zero-on-format]
-      - id: ruff
-        args: [--fix, --exit-non-zero-on-fix]

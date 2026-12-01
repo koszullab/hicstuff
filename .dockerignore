@@ -1,13 +1,3 @@
-Dockerfile*
-.dockerignore
-.git
-.gitignore
-.env
-*/bin
-*/obj
-.vscode
-docs/
-overrides/
-site/
-test_data/
-data/
+# The image needs the released wheel, nothing else (CONVENTIONS.md § 15).
+*
+!dist/*.whl

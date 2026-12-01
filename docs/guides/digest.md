@@ -82,5 +82,6 @@ hcd.write_frag_info("genome.fa", "DpnII", output_dir="digest")
 
 # The positions of the sites on one sequence, its start and end included
 from Bio.Seq import Seq
+
 hcd.get_restriction_table(Seq("AAGCCGGATCGG"), "HpaII")  # array([ 0,  4, 12])
 ```

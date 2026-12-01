@@ -15,6 +15,98 @@ def _search(pattern, lines):
     return None
 
 
+#: The lines of a pipeline's log that hold the number of sequenced pairs: when
+#: counting the input reads, before digesting them at ligation sites (cutsite
+#: mode), or by iterative alignment.
+_READ_PAIRS = (
+    r"(\d+) reads found in each (?:fastq|bam) file",
+    r"Number of pairs before digestion: (\d+)",
+    r"(\d+) reads to parse",
+)
+
+#: The numbers of a pipeline's log, as log_numbers names them.
+LOG_NUMBERS = (
+    "reads",
+    "mapped_reads",
+    "read_pairs",
+    "mapped_pairs",
+    "small_contig_pairs",
+    "filtered_pairs",
+    "loops",
+    "uncuts",
+    "weirds",
+    "pcr_duplicates",
+)
+
+
+def log_numbers(log_file):
+    """The numbers of a pipeline's log, as hicstuff stats reads them, each
+    None where the log holds none: a step the run did not take.
+
+    Parameters
+    ----------
+    log_file : str
+        Path to hicstuff log file.
+
+    Returns
+    -------
+    dict
+        The numbers of LOG_NUMBERS: reads, the reads as aligned (single ends;
+        after digestion at ligation sites in cutsite mode), and mapped_reads,
+        those mapped with the minimum quality; read_pairs, the pairs counted
+        before the alignment (None with --skip-count); mapped_pairs, the pairs
+        with both reads mapped; small_contig_pairs, those with a mate on a
+        contig shorter than the minimum size; filtered_pairs, the pairs that
+        filtering discarded (-f), as loops, uncuts and weirds; pcr_duplicates,
+        those that the removal of PCR duplicates discarded (-D).
+    """
+    with open(log_file) as file:
+        log_lines = [line.rstrip() for line in file]
+    numbers = dict.fromkeys(LOG_NUMBERS)
+
+    mapping = _search(r"mapped with Q >= \d+ \((\d+)/(\d+)\)", log_lines)
+    if mapping is not None:
+        numbers["mapped_reads"], numbers["reads"] = int(mapping[1]), int(mapping[2])
+
+    for pattern in _READ_PAIRS:
+        count = _search(pattern, log_lines)
+        if count is not None:
+            numbers["read_pairs"] = int(count[1])
+            break
+
+    mapped_pairs = [s for s in log_lines if re.search("pairs successfully mapped", s)]
+    if mapped_pairs:
+        tot_pairs = re.sub(".*INFO :: ", "", mapped_pairs[0])
+        tot_pairs = re.sub(" pairs successfully.*", "", tot_pairs)
+        numbers["mapped_pairs"] = int(float(tot_pairs))
+
+    small_contigs = _search(r"(\d+) pairs with a mate on a contig shorter than", log_lines)
+    if small_contigs is not None:
+        numbers["small_contig_pairs"] = int(small_contigs[1])
+
+    filtered_pairs = [s for s in log_lines if re.search("pairs discarded:", s)]
+    if filtered_pairs:
+        filtered_pairs = filtered_pairs[0]
+        loops_pairs = re.sub(".*Loops: ", "", filtered_pairs)
+        loops_pairs = re.sub(", Uncuts:.*", "", loops_pairs)
+        uncuts_pairs = re.sub(".*Uncuts: ", "", filtered_pairs)
+        uncuts_pairs = re.sub(", Weirds:.*", "", uncuts_pairs)
+        abnormal_pairs = re.sub(".*Weirds: ", "", filtered_pairs)
+        filtered_pairs = re.sub(".*INFO :: ", "", filtered_pairs)
+        filtered_pairs = re.sub(" pairs discarded.*", "", filtered_pairs)
+        numbers["filtered_pairs"] = int(float(filtered_pairs))
+        numbers["loops"] = int(float(loops_pairs))
+        numbers["uncuts"] = int(float(uncuts_pairs))
+        numbers["weirds"] = int(float(abnormal_pairs))
+
+    pcr_pairs = [s for s in log_lines if re.search("PCR duplicates have been filtered", s)]
+    if pcr_pairs:
+        pcr_pairs = re.sub(r".*have been filtered out \(", "", pcr_pairs[0])
+        pcr_pairs = re.sub(r"/.*", "", pcr_pairs)
+        numbers["pcr_duplicates"] = int(float(pcr_pairs))
+    return numbers
+
+
 def get_pipeline_stats(log_file):
     """Get stats after pipeline execution.
 
@@ -44,72 +136,34 @@ def get_pipeline_stats(log_file):
             - Trans ratio
     """
 
-    with open(log_file) as file:
-        log_lines = [line.rstrip() for line in file]
+    numbers = log_numbers(log_file)
 
     # 1. Number (% of total) of (un)mapped reads, as aligned (after digestion
     # at ligation sites in cutsite mode)
-    mapping = _search(r"mapped with Q >= \d+ \((\d+)/(\d+)\)", log_lines)
-    if mapping is None:
+    if numbers["mapped_reads"] is None:
         raise IndexError(f"No read mapping statistics found in {log_file}.")
-    tot_mapped, tot_reads = int(mapping[1]), int(mapping[2])
+    tot_mapped, tot_reads = numbers["mapped_reads"], numbers["reads"]
     tot_unmapped = tot_reads - tot_mapped
 
-    # 2. Number of sequenced pairs, logged when counting the input reads,
-    # before digesting them at ligation sites (cutsite mode) or by iterative
-    # alignment. Without any of them (--skip-count), half the aligned reads.
-    for pattern in (
-        r"(\d+) reads found in each (?:fastq|bam) file",
-        r"Number of pairs before digestion: (\d+)",
-        r"(\d+) reads to parse",
-    ):
-        count = _search(pattern, log_lines)
-        if count is not None:
-            fastq_pairs = int(count[1])
-            break
-    else:
+    # 2. Number of sequenced pairs. Without a count of the input reads
+    # (--skip-count), half the aligned reads.
+    fastq_pairs = numbers["read_pairs"]
+    if fastq_pairs is None:
         fastq_pairs = tot_reads // 2
 
     # 3. Number (% of total) of pairs
-    tot_pairs = [s for s in log_lines if re.search("pairs successfully mapped", s)][0]
-    tot_pairs = re.sub(".*INFO :: ", "", tot_pairs)
-    tot_pairs = re.sub(" pairs successfully.*", "", tot_pairs)
-    tot_pairs = int(float(tot_pairs))
+    tot_pairs = numbers["mapped_pairs"]
+    if tot_pairs is None:
+        raise IndexError(f"No mapped pairs found in {log_file}.")
 
-    # 4. Number (% of total) of pairs on contigs shorter than the minimum size
-    small_contigs = _search(r"(\d+) pairs with a mate on a contig shorter than", log_lines)
-    small_pairs = 0 if small_contigs is None else int(small_contigs[1])
-
-    # 5. Number (% of total) of filtered pairs
-    filtered_pairs = [s for s in log_lines if re.search("pairs discarded:", s)]
-    if len(filtered_pairs) > 0:
-        filtered_pairs = filtered_pairs[0]
-        loops_pairs = re.sub(".*Loops: ", "", filtered_pairs)
-        loops_pairs = re.sub(", Uncuts:.*", "", loops_pairs)
-        loops_pairs = int(float(loops_pairs))
-        uncuts_pairs = re.sub(".*Uncuts: ", "", filtered_pairs)
-        uncuts_pairs = re.sub(", Weirds:.*", "", uncuts_pairs)
-        uncuts_pairs = int(float(uncuts_pairs))
-        abnormal_pairs = re.sub(".*Weirds: ", "", filtered_pairs)
-        abnormal_pairs = int(float(abnormal_pairs))
-        filtered_pairs = re.sub(".*INFO :: ", "", filtered_pairs)
-        filtered_pairs = re.sub(" pairs discarded.*", "", filtered_pairs)
-        filtered_pairs = int(float(filtered_pairs))
-    else:
-        loops_pairs = 0
-        uncuts_pairs = 0
-        abnormal_pairs = 0
-        filtered_pairs = 0
-
-    # 6. Number (% of total) of PCR duplicates pairs
-    pcr_pairs = [s for s in log_lines if re.search("PCR duplicates have been filtered", s)]
-    if len(pcr_pairs) > 0:
-        pcr_pairs = pcr_pairs[0]
-        pcr_pairs = re.sub(r".*have been filtered out \(", "", pcr_pairs)
-        pcr_pairs = re.sub(r"/.*", "", pcr_pairs)
-        pcr_pairs = int(float(pcr_pairs))
-    else:
-        pcr_pairs = 0
+    # 4.-6. Pairs on contigs shorter than the minimum size, filtered pairs and
+    # PCR duplicates: none removed by a step the run did not take
+    small_pairs = numbers["small_contig_pairs"] or 0
+    filtered_pairs = numbers["filtered_pairs"] or 0
+    loops_pairs = numbers["loops"] or 0
+    uncuts_pairs = numbers["uncuts"] or 0
+    abnormal_pairs = numbers["weirds"] or 0
+    pcr_pairs = numbers["pcr_duplicates"] or 0
 
     # 7. Number (%) of final pairs
     removed_pairs = small_pairs + filtered_pairs + pcr_pairs

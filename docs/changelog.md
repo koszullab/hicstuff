@@ -1,5 +1,9 @@
 # Changelog
 
+Every change a user can notice, by version, in
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)'s format. Versions
+follow [semantic versioning](https://semver.org).
+
 ## Unreleased
 
 ### Breaking changes
@@ -8,7 +12,7 @@
   `--matrix` writes a binned metacool file,
   `abs_fragments_contacts_weighted.metacool`, rather than a zoomified and
   balanced `.mcool`, and warns of it: the default metacool map no longer stops
-  at `--binning`, as metacool now takes it (see New). `-z true` and
+  at `--binning`, as metacool now takes it (see Added). `-z true` and
   `--balancing-args`, options of the cool map, given then, stop the run once
   the genome is read, before the reads are aligned, with an error that says to
   give `--matrix cool`; `full_pipeline` raises `DefaultMatrixError`, a
@@ -19,7 +23,7 @@
   which zoomifies a cool map binned at a bin size, as `True` did; `True` is
   refused with `metacool`.
 
-### New
+### Added
 
 - `hicstuff pipeline --matrix metacool` takes `--binning`. The pairs are
   binned from their positions, as for the cool map: the metacool file holds
@@ -39,6 +43,29 @@
   `full_pipeline`'s `binning` and `pairs2binnedcool`'s take its path, and
   `parse_binning`, `read_bins` and `matrix_bins` read it.
 
+- `hicstuff pipeline` writes the report of the run at its end, beside its
+  outputs, and `hicstuff report` writes it again from a run's directory, which
+  it only reads: `<prefix>.report.txt`, every number of the run, for scripts
+  (`hicstuff.report.read_report` reads it back); `<prefix>.report_mqc.yaml`,
+  its row of MultiQC's General Statistics table (read pairs, the share of the
+  reads mapped, PCR duplicates, and the trans ratio); and
+  `<prefix>.report.html`, a page with the run's pairs, from the reads to the
+  final pairs, its cis and trans contacts, its matrix, its fragments and its
+  distance law. Its numbers are those `hicstuff stats` reads off the log; a
+  run without `--prefix` names its report `hicstuff.report.*`.
+  [The report of a run](formats.md#the-report-of-a-run) documents it. jinja2
+  (3.1 or newer) and pyyaml (6.0 or newer) are new dependencies.
+  `full_pipeline` takes `report=False` to write none. ([#141](https://github.com/koszullab/hicstuff/pull/141))
+- Each release comes with a GitHub release, whose notes are its section of
+  this changelog, with the sdist and the wheel. The image,
+  `ghcr.io/koszullab/hicstuff`, is published for linux/arm64 as well as
+  linux/amd64. ([#141](https://github.com/koszullab/hicstuff/pull/141))
+- CI runs hicstuff's tests every week against metacooler's default branch, an
+  early warning of a change there that would break hicstuff, before
+  metacooler releases it. ([#141](https://github.com/koszullab/hicstuff/pull/141))
+- `CITATION.cff`: GitHub's *Cite this repository* gives hicstuff's citation,
+  and Zenodo reads it at each release. ([#141](https://github.com/koszullab/hicstuff/pull/141))
+
 ### Changed
 
 - The bowtie2 or bwa index of a FASTA file is also found named after it
@@ -52,8 +79,33 @@
   negative number, or text that is neither digits nor a file, is a usage error.
   A negative binning with `--matrix cool` used to fail in cooler, once the
   pairs were made.
+- The dependencies' floors are the oldest versions the tests pass with,
+  checked every week by CI on Python 3.10: numpy 1.24, scipy 1.10, pandas 2.0,
+  matplotlib 3.7, cooler 0.10, click 8.1 and rich-click 1.9, metacooler
+  0.4.0's own floors, which no older version installs beside; biopython 1.80,
+  whose `gc_fraction` hicstuff calls; python-dateutil 2.8.2, pandas 2.0's
+  floor; and pysam 0.23.2, as pybwa 2.3.2 fails to import with pysam 0.23.0
+  and 0.23.1. An environment with older versions did not run hicstuff
+  either. ([#141](https://github.com/koszullab/hicstuff/pull/141))
+- hicstuff is built with hatchling. The wheel holds the same package; the
+  sdist now holds the tests and their data, `test_data/`, `CITATION.cff` and
+  the changelog, so that packagers can run the tests from it. ([#141](https://github.com/koszullab/hicstuff/pull/141))
+- The image is built from the released wheel, on a pinned
+  `mambaorg/micromamba` (2.10.0), with the tags it had: `X.Y.Z` and
+  `latest`. Its entrypoint is micromamba's, which activates its environment:
+  `docker run ghcr.io/koszullab/hicstuff hicstuff pipeline …` runs hicstuff,
+  and without a command the image opens bash, as before; a command line that
+  relied on bash as the entrypoint (`docker run … -c '…'`) now gives
+  `bash -c '…'`. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 
-## 4.0.0 - 2026-11-23
+### Removed
+
+- The `dev` and `docs` extras: `pip install hicstuff[dev]` warns that they do
+  not exist, and installs hicstuff alone. They are dependency groups, which
+  PyPI never shows: `uv sync` installs the development tools, and
+  `uv run --only-group docs zensical serve` the documentation's. ([#141](https://github.com/koszullab/hicstuff/pull/141))
+
+## [4.0.0] - 2026-11-23
 
 `pip install hicstuff` alone now runs the whole pipeline, from FASTQ files to
 matrices, on Linux and macOS: with `-a bwa`, no other program is needed.
@@ -67,7 +119,7 @@ matrices, on Linux and macOS: with `-a bwa`, no other program is needed.
   rather than a cool file, unless given `--binning` or `--matrix cool`, and
   warns of it. See `--matrix metacool` below.
 
-### New
+### Added
 
 - bwa runs in-process through [pybwa](https://github.com/fulcrumgenomics/pybwa),
   which is now a dependency of hicstuff (#125). `-a bwa` runs the `bwa`

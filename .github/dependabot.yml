@@ -1,14 +1,16 @@
-# Dependabot version updates.
+# Dependabot (CONVENTIONS.md § 7).
 #
-# hicstuff only sets lower bounds on most runtime dependencies, so users
-# installing with pip/conda always get the newest upstream releases. Weekly
-# lock-file bumps make CI exercise those releases too: a failing Dependabot PR
-# means hicstuff is already broken for fresh installs.
+# hicstuff sets lower bounds only on its runtime dependencies, so
+# users installing it always get the newest upstream releases. Weekly updates
+# of uv.lock make CI run on those releases too: a failing Dependabot pull
+# request means hicstuff is already broken for fresh installs. (CI's
+# weekly bounds job re-resolves without the lock; these pull requests move the
+# lock itself.)
 #
-# Minor/patch uv updates are grouped into a single PR that is auto-merged once
-# all required CI checks pass (see .github/workflows/dependabot-automerge.yml).
-# Major uv updates arrive as separate PRs, and GitHub Actions updates as one
-# grouped PR; both are left for manual review.
+# uv's minor and patch updates come grouped in one pull request, which merges
+# itself once the required checks pass (dependabot-automerge.yml). Major
+# updates come one per pull request, and the actions and the image's base
+# in a grouped one, for review.
 version: 2
 updates:
   - package-ecosystem: "uv"
@@ -31,3 +33,9 @@ updates:
       github-actions:
         patterns:
           - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2

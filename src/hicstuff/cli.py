@@ -27,6 +27,7 @@ import hicstuff.hicstuff as hcs
 import hicstuff.io as hio
 import hicstuff.iteralign as hci
 import hicstuff.pipeline as hpi
+import hicstuff.report as hrep
 import hicstuff.stats as hcstats
 import hicstuff.view as hcv
 from hicstuff import __version__
@@ -57,7 +58,7 @@ click.rich_click.COMMAND_GROUPS = {
         },
         {
             "name": "Analysis & Visualization",
-            "commands": ["view", "scalogram", "distancelaw", "missview", "stats"],
+            "commands": ["view", "scalogram", "distancelaw", "missview", "stats", "report"],
         },
     ]
 }
@@ -1723,7 +1724,7 @@ def _missview(
         for rec in SeqIO.parse(fasta, "fasta"):
             for i in range(len(rec.seq) - read_len):
                 fq_handle.write(
-                    f"@NS_SIM_{rec.id}_{i}\n{str(rec.seq[i : i + read_len])}\n+\n{phred}\n"
+                    f"@NS_SIM_{rec.id}_{i}\n{rec.seq[i : i + read_len]!s}\n+\n{phred}\n"
                 )
 
     if backend == "python":
@@ -1756,6 +1757,8 @@ def _missview(
         threads=threads,
         out_dir=tmpdir,
         tmp_dir=tmpdir,
+        # A run of missview's own, in its temporary directory
+        report=False,
     )
 
     mat = hio.load_sparse_matrix(join(tmpdir, "abs_fragments_contacts_weighted.txt"))
@@ -1808,3 +1811,50 @@ def stats(log_file):
     except IndexError as err:
         raise click.ClickException(str(err)) from err
     hcstats.print_pipeline_stats(pipeline_stats)
+
+
+# ---------------------------------------------------------------------------
+# report
+# ---------------------------------------------------------------------------
+
+
+@cli.command("report")
+@click.argument("run_dir", metavar="RUN_DIR")
+@click.option(
+    "-l",
+    "--log",
+    default=None,
+    metavar="FILE",
+    help="The run's log (default: the newest <prefix>.hicstuff_<date>.log, or "
+    "hicstuff_<date>.log, in RUN_DIR).",
+)
+@click.option(
+    "-o",
+    "--outdir",
+    default=None,
+    metavar="DIR",
+    help="Directory of the report, made if missing (default: RUN_DIR).",
+)
+@click.option(
+    "-p",
+    "--prefix",
+    default=None,
+    metavar="STR",
+    help="The sample's name, which names the report's files and its MultiQC row "
+    "(default: the run's prefix, or hicstuff for a run without one).",
+)
+@click.option("-F", "--force", is_flag=True, help="Overwrite an existing report.")
+def report(run_dir, log, outdir, prefix, force):
+    """Write the report of a pipeline run: its numbers, its MultiQC row and its page.
+
+    It reads what the run left in RUN_DIR, its output directory, and never
+    runs it again: its log (the numbers hicstuff stats reads), its final
+    pairs, its matrix, its fragments and its distance law. It writes
+    <sample>.report.txt, <sample>.report_mqc.yaml, which MultiQC gathers into
+    one table over samples, and <sample>.report.html. hicstuff pipeline
+    writes it at its end.
+    """
+    try:
+        hrep.write_report(run_dir, log=log, sample=prefix, report_dir=outdir, force=force)
+    except (FileNotFoundError, FileExistsError) as err:
+        raise click.ClickException(str(err)) from err

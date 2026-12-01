@@ -609,8 +609,7 @@ def test_sort_compressed_pairs_header_only(tmp_path):
     )
 
 
-@pytest.mark.needs("sort")
-def test_sort_compressed_pairs_failure_raises(tmp_path):
+def test_sort_compressed_pairs_failure_raises(tmp_path, failing_sort):
     """A failing UNIX sort must raise, also when it stops reading early."""
     plain = tmp_path / "unsorted.pairs"
     # Larger than the pipe buffers, so that sort exits while pairs are still sent
@@ -621,7 +620,6 @@ def test_sort_compressed_pairs_failure_raises(tmp_path):
             str(_compress(plain, "gzip")),
             str(tmp_path / "out.pairs"),
             keys=PAIRS_SORT_KEYS,
-            buffer="not_a_size",
         )
 
 

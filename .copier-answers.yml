@@ -1,0 +1,73 @@
+# Changes here are overwritten by `uvx copier update`: answer again there.
+_commit: v0.2.1
+_src_path: gh:js2264/chromokit
+authors:
+-   email: jacques.serizay@pasteur.fr
+    name: Jacques Serizay
+-   email: cyril.matthey-doret@pasteur.fr
+    name: Cyril Matthey-Doret
+-   email: lyam.baudry@pasteur.fr
+    name: Lyam Baudry
+bioconda: true
+cli: click
+command: hicstuff
+compiled_dependencies: true
+default_branch: master
+description: General purpose stuff to generate and handle Hi-C data in its simplest
+    form.
+distribution: hicstuff
+docs_url: https://koszullab.github.io/hicstuff/
+docstring_style: numpy
+doi: ''
+entry_point: hicstuff.cli:cli
+formats_page: formats.md
+gpu: false
+image: true
+image_arm64: true
+image_base: mambaorg/micromamba:2.10.0
+image_env: ''
+image_v_tags: false
+image_variants: []
+install_run: "cli hicstuff pipeline -a bwa -e DpnII -g test_data/genome/seq.fa -o\
+    \ out \\\n  test_data/sample.reads_for.fastq.gz test_data/sample.reads_rev.fastq.gz\n\
+    ls out/abs_fragments_contacts_weighted.cool out/valid_idx.pairs.gz\ngrep \"##\
+    \ aligner: bwa mem in-process, pybwa\" out/hicstuff_*.log\nls out/hicstuff.report.txt\
+    \ out/hicstuff.report_mqc.yaml out/hicstuff.report.html\n# The tests, from the\
+    \ installed wheel: those that need a program skip.\n\"$RUNNER_TEMP/venv/bin/pip\"\
+    \ install pytest\ncli python -m pytest -q -o addopts=\"\"\n"
+install_source_builds:
+    '*-apple-darwin-3.14':
+    - pybwa
+keywords:
+- hi-c
+- genomics
+- bioinformatics
+license: BSD-3-Clause
+line_length: 100
+maintainers:
+-   email: jacques.serizay@pasteur.fr
+    name: Jacques Serizay
+next_python_apt: libhdf5-dev pkg-config
+owner: koszullab
+package: hicstuff
+paper: null
+project_name: hicstuff
+pypi_only: true
+python_dev: '3.13'
+python_max: '3.14'
+released: '2026-11-23'
+repository: hicstuff
+ruff_version: 0.17.6
+sdist_test_data: true
+src_layout: true
+status: 5 - Production/Stable
+test_apt: bowtie2 bwa minimap2 samtools tabix
+test_data: test_data
+ty_required: false
+version: 4.0.0
+version_module: ''
+wheels_source_builds:
+    '*-apple-darwin-3.14':
+    - pybwa
+    x86_64-apple-darwin-*:
+    - biopython
