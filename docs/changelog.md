@@ -55,16 +55,16 @@ follow [semantic versioning](https://semver.org).
   run without `--prefix` names its report `hicstuff.report.*`.
   [The report of a run](formats.md#the-report-of-a-run) documents it. jinja2
   (3.1 or newer) and pyyaml (6.0 or newer) are new dependencies.
-  `full_pipeline` takes `report=False` to write none. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+  `full_pipeline` takes `report=False` to write none. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 - Each release comes with a GitHub release, whose notes are its section of
   this changelog, with the sdist and the wheel. The image,
   `ghcr.io/koszullab/hicstuff`, is published for linux/arm64 as well as
-  linux/amd64. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+  linux/amd64. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 - CI runs hicstuff's tests every week against metacooler's default branch, an
   early warning of a change there that would break hicstuff, before
-  metacooler releases it. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+  metacooler releases it. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 - `CITATION.cff`: GitHub's *Cite this repository* gives hicstuff's citation,
-  and Zenodo reads it at each release. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+  and Zenodo reads it at each release. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 
 ### Changed
 
@@ -86,24 +86,24 @@ follow [semantic versioning](https://semver.org).
   whose `gc_fraction` hicstuff calls; python-dateutil 2.8.2, pandas 2.0's
   floor; and pysam 0.23.2, as pybwa 2.3.2 fails to import with pysam 0.23.0
   and 0.23.1. An environment with older versions did not run hicstuff
-  either. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+  either. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 - hicstuff is built with hatchling. The wheel holds the same package; the
   sdist now holds the tests and their data, `test_data/`, `CITATION.cff` and
-  the changelog, so that packagers can run the tests from it. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+  the changelog, so that packagers can run the tests from it. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 - The image is built from the released wheel, on a pinned
   `mambaorg/micromamba` (2.10.0), with the tags it had: `X.Y.Z` and
   `latest`. Its entrypoint is micromamba's, which activates its environment:
   `docker run ghcr.io/koszullab/hicstuff hicstuff pipeline …` runs hicstuff,
   and without a command the image opens bash, as before; a command line that
   relied on bash as the entrypoint (`docker run … -c '…'`) now gives
-  `bash -c '…'`. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+  `bash -c '…'`. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 
 ### Removed
 
 - The `dev` and `docs` extras: `pip install hicstuff[dev]` warns that they do
   not exist, and installs hicstuff alone. They are dependency groups, which
   PyPI never shows: `uv sync` installs the development tools, and
-  `uv run --only-group docs zensical serve` the documentation's. ([#HSPR](https://github.com/koszullab/hicstuff/pull/HSPR))
+  `uv run --only-group docs zensical serve` the documentation's. ([#141](https://github.com/koszullab/hicstuff/pull/141))
 
 ## [4.0.0] - 2026-11-23
 
