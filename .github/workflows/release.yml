@@ -10,11 +10,11 @@ name: Release
 # Run by hand on an existing tag (Run workflow, then the tag), it builds and
 # checks everything again, and publishes nothing.
 #
-# hicstuff's own: unlike § 14's step 1, the release does not run CI on the
-# tag again. CI's macOS jobs wait for koszullab's macOS runners, which kept
-# 4.1.0 from being released for hours: a job that gets none is cancelled,
-# and the release stopped with it. A release is tagged from a master whose
-# CI, the same tree but for the version, is green.
+# The release does not run CI on the tag. A release is cut from a
+# master whose CI, the same tree but for the version, is green. CI's macOS jobs
+# wait for macOS runners, which an organization may not get for hours: a job
+# that gets none is cancelled, and a release that waited for CI stopped with it
+# (hicstuff 4.1.0).
 on:
   push:
     tags: ["v*"]
