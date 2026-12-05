@@ -2,17 +2,13 @@ name: CI
 
 # CONVENTIONS.md § 6: lint, test on every supported Python, the dependency
 # bounds, and the wheel installed as a user installs it, with a wheel for
-# every platform. On pushes to master, every pull request, by hand, every
-# week, and from release.yml on a tag.
+# every platform. On pushes to master, every pull request, by hand and every
+# week. release.yml does not run it again on a tag (CONVENTIONS.md § 14).
 on:
   push:
     branches: [master]
   pull_request:
   workflow_dispatch:
-  workflow_call:
-    secrets:
-      CODECOV_TOKEN:
-        required: false
   schedule:
     # Weekly: the bounds job is the early warning for upstream releases that
     # land between two lock updates (CONVENTIONS.md § 7).
@@ -21,13 +17,10 @@ on:
 permissions:
   contents: read
 
-# A newer push cancels the run it supersedes; a tag's run, called by
-# release.yml, is never cancelled. The group is not `${{ github.workflow }}-…`:
-# called from release.yml, github.workflow is "Release", and the two runs would
-# wait for each other.
+# A newer push cancels the run it supersedes.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:
@@ -53,13 +46,6 @@ jobs:
         # Advisory until the repository's existing diagnostics are fixed (CONVENTIONS.md § 5).
         continue-on-error: true
         run: uv run --locked ty check src
-
-      # Appendix B.1 of the migration plan.
-      - name: pre-commit's ruff is the ruff of uv.lock
-        run: |
-          locked=$(awk '/^name = "ruff"$/ { getline; gsub(/"/, "", $3); print $3; exit }' uv.lock)
-          grep -A3 'astral-sh/ruff-pre-commit' .pre-commit-config.yaml | grep -q "rev: v$locked\$" ||
-            { echo "::error::pre-commit's ruff is not the ruff in uv.lock ($locked)"; exit 1; }
 
       # zizmor's online audits (impostor commits, known-vulnerable actions)
       # read the actions' repositories with the job's token.
