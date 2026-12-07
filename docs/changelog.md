@@ -19,7 +19,9 @@ follow [semantic versioning](https://semver.org).
 
 - `hicstuff cutsite` compresses its new files at level 1 rather than 9: they
   are about 20 % larger. It needs isal, a new dependency with wheels for every
-  platform. `-t` (`n_cpu`) no longer changes anything. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+  platform. The new files hold a gzip member for each 20,000 reads, or read
+  pairs, as BGZF files hold blocks: they are the same, byte for byte, whatever
+  `-t`, and from one run to the next. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 - `hicstuff cutsite` reads FASTQ files of 4-line records, as sequencers write
   them: a file whose reads span more lines (wrapped FASTQ) is refused, with an
   error that names the line, as are a truncated file and a read with more
@@ -37,9 +39,11 @@ follow [semantic versioning](https://semver.org).
 ### Performance
 
 - `hicstuff cutsite`, and `hicstuff pipeline --mapping cutsite`, cut the reads
-  about 60 times faster, and write the same reads: 1M read pairs in about 6 s,
-  rather than 6 min. isal decompresses each FASTQ file, and compresses each new
-  one, in a thread of its own. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+  about 60 times faster, and write the same reads: 1M read pairs in about 5 s,
+  rather than 6 min. isal decompresses each FASTQ file in a thread of its own,
+  and compresses the new reads in another. With `-t N` (`n_cpu`), N worker
+  processes cut the reads, while hicstuff reads them and writes theirs: 1M read
+  pairs in about 3 s with `-t 4` on 4 cores. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 
 ## [4.1.0] - 2026-12-01
 

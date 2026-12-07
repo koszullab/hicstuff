@@ -20,9 +20,15 @@ piece of R2 held as an R1, is reverse complemented, as the other mate would
 have read it: each new pair faces as a read pair does.
 
 The reads are read from FASTQ files of 4-line records, plain or gzipped, and
-the new reads are written to gzipped FASTQ files. isal decompresses each
-file and compresses each new one in a thread of its own, at level 1, while
-the reads are cut; most pairs have no ligation site, and are copied whole.
+the new reads are written to gzipped FASTQ files, a gzip member for each batch
+of 20,000 reads, or read pairs: most pairs have no ligation site, and are
+copied whole. isal decompresses each file in a thread of its own, and
+compresses each batch at level 1. The reads are cut in this process, while a
+thread of each new file compresses their batches, or in worker processes,
+which compress them too: either way, the new files are the same, byte for
+byte. A worker process loads this module from its file, without importing
+hicstuff, which it does not need: this module imports nothing of hicstuff but
+in cut_ligation_sites.
 
 This module contains the following functions:
 
@@ -31,28 +37,35 @@ This module contains the following functions:
 - write_pair
 """
 
+import collections
 import contextlib
+import fcntl
+import io
+import itertools
+import logging
+import multiprocessing
 import operator
 import queue
 import re
 import sys
 import threading
+import traceback
+import types
 
-from isal import igzip, igzip_threaded
+from isal import igzip_threaded, isal_zlib
 
-import hicstuff.digest as hcd
-from hicstuff.log import logger
+logger = logging.getLogger("hicstuff")
 
 #: The modes of ``cut_ligation_sites``: the pieces it pairs, or "single".
 MODES = ("for_vs_rev", "all", "pile", "single")
 
 #: Compression level of the new reads, of isal's 0 to 3: at level 1, isal
-#: compresses FASTQ at about 600 MB/s, and better than zlib at its level 1.
+#: compresses FASTQ at about 500 MB/s, and better than zlib at its level 1.
 _COMPRESS_LEVEL = 1
-#: Read pairs cut between two hand-overs of their new reads to the threads
-#: that compress them.
+#: Reads, or read pairs, cut at a time: the reads that a worker process is
+#: sent, and those whose new reads make a gzip member.
 _BATCH = 20_000
-#: Bytes of a FASTQ file parsed at a time.
+#: Bytes of a FASTQ file read at a time.
 _READ_SIZE = 4 << 20
 #: The first byte of a line, as an int.
 _first_byte = operator.itemgetter(0)
@@ -61,6 +74,15 @@ _BASES, _COMPLEMENTS = "ACGTNRYKMSWBDHV", "TGCANYRMKSWVHDB"
 _COMPLEMENT = str.maketrans(_BASES + _BASES.lower(), _COMPLEMENTS + _COMPLEMENTS.lower())
 _COMPLEMENT_BYTES = bytes.maketrans(
     (_BASES + _BASES.lower()).encode(), (_COMPLEMENTS + _COMPLEMENTS.lower()).encode()
+)
+#: What a worker process runs, given path, this module's file, and args,
+#: _serve's. It leaves SIGINT to the process that started it, which stops it,
+#: and loads this module from its file: importing hicstuff would take a worker
+#: 2 s and 200 MB.
+_WORKER = (
+    "import runpy, signal\n"
+    "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+    "runpy.run_path(path, run_name='hicstuff_cutsite_worker')['_serve'](*args)\n"
 )
 
 
@@ -98,8 +120,9 @@ def cut_ligation_sites(fq_for, fq_rev, digest_for, digest_rev, enzyme, mode, see
         than this: the seed size of the aligner, which aligns no shorter read.
         A shorter last piece is dropped.
     n_cpu : int
-        Unused: each file is decompressed, or compressed, in a thread of its
-        own, whatever its value.
+        Worker processes that cut the reads, while this process reads them
+        and writes their new reads: 1 cuts them in this process. The new
+        files are the same whatever its value.
 
     Raises
     ------
@@ -112,17 +135,27 @@ def cut_ligation_sites(fq_for, fq_rev, digest_for, digest_rev, enzyme, mode, see
     single = mode == "single"
     if not single and (fq_rev is None or digest_rev is None):
         raise ValueError(f"Mode {mode!r} pairs the pieces of read pairs: it needs R2.")
-    sites = _bytes_pattern(hcd.gen_enzyme_religation_regex(enzyme))
+    # Imported here: worker processes load this module without hicstuff
+    import hicstuff.digest as hcd
+
+    pattern = hcd.gen_enzyme_religation_regex(enzyme).pattern.encode()
     paths = [path for path in (fq_for, fq_rev) if path is not None]
-    with contextlib.ExitStack() as stack:
-        reads = [_fastq_records(stack.enter_context(_open_fastq(path)), path) for path in paths]
-        if single:
-            out = stack.enter_context(_GzipWriter(digest_for))
-            n_reads, n_new = _cut_single(reads, sites, seed_size, out)
-        else:
-            out_for = stack.enter_context(_GzipWriter(digest_for))
-            out_rev = stack.enter_context(_GzipWriter(digest_rev))
-            n_reads, n_new = _cut_pairs(*reads, sites, mode, seed_size, out_for, out_rev)
+    try:
+        with contextlib.ExitStack() as stack:
+            handles = [stack.enter_context(_open_fastq(path)) for path in paths]
+            outputs = [digest_for] if single else [digest_for, digest_rev]
+            outs = [stack.enter_context(_GzipWriter(path)) for path in outputs]
+            if n_cpu > 1:
+                n_reads, n_new = _cut_in_workers(
+                    handles, paths, (pattern, mode, seed_size), outs, n_cpu
+                )
+            else:
+                reads = [_fastq_records(handle, path) for handle, path in zip(handles, paths)]
+                n_reads, n_new = _cut_reads(reads, re.compile(pattern), mode, seed_size, outs)
+    except _Unsorted as unsorted:
+        name_for, name_rev = (name.decode(errors="replace") for name in unsorted.args)
+        logger.error(f"The fastq files contains reads not sorted :\n{name_for}\n{name_rev}")
+        sys.exit(1)
 
     # Return information on the different pairs created
     logger.info(f"Library used: {' - '.join(paths)}")
@@ -130,32 +163,50 @@ def cut_ligation_sites(fq_for, fq_rev, digest_for, digest_rev, enzyme, mode, see
     logger.info(f"Number of {'reads' if single else 'pairs'} after digestion: {n_new}")
 
 
-def _bytes_pattern(pattern):
-    """The regular expression pattern, compiled to search bytes."""
-    return re.compile(pattern.pattern.encode())
+class _Unsorted(Exception):
+    """The reads of the two FASTQ files are not in the same order: the names,
+    bytes, of the two reads read together."""
 
 
-def _cut_pairs(reads_for, reads_rev, sites, mode, seed_size, out_for, out_rev):
-    """Cut the read pairs at their ligation sites, and write the new pairs.
+def _cut_reads(reads, sites, mode, seed_size, outs):
+    """Cut the reads, or read pairs, and write their new reads to outs: one
+    file in mode "single", or two, one for each mate of the new pairs.
 
     Parameters
     ----------
-    reads_for, reads_rev : iterable of tuple of bytes
-        The name, sequence and quality of each read of R1, and of R2.
+    reads : list of iterable of tuple of bytes
+        The name, sequence and quality of each read of R1, and of R2 if the
+        reads are paired.
     sites : re.Pattern
         The ligation sites, as bytes.
     mode : str
         One of ``MODES``.
     seed_size : int
         As cut_ligation_sites's.
-    out_for, out_rev : _GzipWriter
-        Where to write the new pairs' R1, and R2.
+    outs : list
+        Where to write the new reads: each has a write method, called with a
+        batch of new reads, as bytes, every _BATCH reads, or pairs, cut, and
+        at the end.
 
     Returns
     -------
     tuple of int
-        The number of read pairs read, and of new pairs written.
+        The number of reads, or read pairs, read, and of new reads, or pairs,
+        written.
+
+    Raises
+    ------
+    _Unsorted
+        If two reads read together do not have the same name.
     """
+    if mode == "single":
+        return _cut_single(reads, sites, seed_size, *outs)
+    return _cut_pairs(*reads, sites, mode, seed_size, *outs)
+
+
+def _cut_pairs(reads_for, reads_rev, sites, mode, seed_size, out_for, out_rev):
+    """Cut the read pairs at their ligation sites, and write the new pairs:
+    _cut_reads, in a mode that pairs the pieces."""
     search, finditer = sites.search, sites.finditer
     # A read without a site is one piece, if longer than seed_size - 4
     min_len = seed_size - 4
@@ -170,7 +221,7 @@ def _cut_pairs(reads_for, reads_rev, sites, mode, seed_size, out_for, out_rev):
     ):
         # Sanity check to be sure all reads are with their mate.
         if name != name_rev:
-            _unsorted(name, name_rev)
+            raise _Unsorted(name, name_rev)
         site_for = search(seq_for)
         site_rev = search(seq_rev)
         if site_for is None and site_rev is None:
@@ -200,26 +251,8 @@ def _cut_pairs(reads_for, reads_rev, sites, mode, seed_size, out_for, out_rev):
 
 def _cut_single(reads, sites, seed_size, out):
     """Cut the reads at their ligation sites, and write each piece once, as a
-    single-end read named ``<name>:<mate><k>``: the pieces of R1, then those
-    of R2, each as sequenced.
-
-    Parameters
-    ----------
-    reads : list of iterable of tuple of bytes
-        The name, sequence and quality of each read of R1, and of R2 if the
-        reads are paired.
-    sites : re.Pattern
-        The ligation sites, as bytes.
-    seed_size : int
-        As cut_ligation_sites's.
-    out : _GzipWriter
-        Where to write the new reads.
-
-    Returns
-    -------
-    tuple of int
-        The number of reads, or read pairs, read, and of new reads written.
-    """
+    single-end read named ``<name>:<mate><k>``, the pieces of R1, then those
+    of R2, each as sequenced: _cut_reads, in mode "single"."""
     search, finditer = sites.search, sites.finditer
     min_len = seed_size - 4
     new = []
@@ -228,7 +261,7 @@ def _cut_single(reads, sites, seed_size, out):
     for n_reads, mates in enumerate(zip(*reads), 1):
         name = mates[0][0]
         if len(mates) > 1 and mates[1][0] != name:
-            _unsorted(name, mates[1][0])
+            raise _Unsorted(name, mates[1][0])
         for mate, (_, seq, qual) in enumerate(mates, 1):
             site = search(seq)
             if site is None:
@@ -246,15 +279,6 @@ def _cut_single(reads, sites, seed_size, out):
             new.clear()
     out.write(b"".join(new))
     return n_reads, n_new
-
-
-def _unsorted(name_for, name_rev):
-    """Stop: the reads of the two files are not in the same order."""
-    logger.error(
-        "The fastq files contains reads not sorted :\n"
-        f"{name_for.decode(errors='replace')}\n{name_rev.decode(errors='replace')}"
-    )
-    sys.exit(1)
 
 
 def cutsite_read(ligation_sites, seq, qual, seed_size=0):
@@ -442,30 +466,70 @@ def _fastq_records(handle, path):
     while not eof:
         data = handle.read(_READ_SIZE)
         eof = not data
-        data = rest + data
-        if b"\r" in data:
-            data = data.replace(b"\r\n", b"\n")
-        lines = data.split(b"\n")
-        if eof:
-            # The last read may lack its newline, and blank lines may follow it
-            while len(lines) % 4 and not lines[-1].strip():
-                lines.pop()
-        else:
+        lines = _lines(rest + data, eof)
+        if not eof:
             # From the last read whole, the lines are parsed with the next block
             end = (len(lines) - 1) // 4 * 4
             rest = b"\n".join(lines[end:])
             del lines[end:]
-        heads, seqs, pluses, quals = lines[0::4], lines[1::4], lines[2::4], lines[3::4]
-        if lines and not _is_fastq(heads, seqs, pluses, quals):
-            bad, error = _fastq_error(lines, path, line)
-            # Only blank lines may follow the reads
-            if any(blank.strip() for blank in lines[bad:]) or not _blank(rest, handle):
-                raise ValueError(error)
-            del heads[bad // 4 :]
-            eof = True
-        names = [head.split(None, 1)[0][1:] for head in heads]
-        yield from zip(names, seqs, quals)
+        # _blank, if called, reads the file to its end, which ends the loop
+        yield from _records(lines, path, line, lambda rest=rest: _blank(rest, handle))
         line += len(lines)
+
+
+def _chunk_records(data, path, line, last):
+    """The name, sequence and quality of each read of a chunk of a FASTQ file
+    that _chunks yields, data, whose first line is the line number line of the
+    file, and that only blank lines follow if last: an iterator, as that of
+    _fastq_records.
+
+    Raises
+    ------
+    ValueError
+        If the chunk is not of FASTQ records, as _fastq_records.
+    """
+    lines = _lines(data, last)
+    if not last:
+        # The chunk ends with a newline, which ends its last line
+        lines.pop()
+    return _records(lines, path, line, lambda: last)
+
+
+def _lines(data, eof):
+    """The lines of data, bytes of FASTQ lines; at the end of the file (eof),
+    without the blank lines after the last read, nor its newline."""
+    if b"\r" in data:
+        data = data.replace(b"\r\n", b"\n")
+    lines = data.split(b"\n")
+    if eof:
+        # The last read may lack its newline, and blank lines may follow it
+        while len(lines) % 4 and not lines[-1].strip():
+            lines.pop()
+    return lines
+
+
+def _records(lines, path, line, at_end):
+    """The name, sequence and quality of each read of lines, whole FASTQ
+    records, the first of them the line number line of the file: an iterator.
+
+    A record that is not FASTQ ends the records only if it, the records after
+    it, and the lines after them in the file are blank: at_end tells whether
+    the file has only blank lines after these, if asked.
+
+    Raises
+    ------
+    ValueError
+        If a record is not FASTQ, and is not followed by blank lines only.
+    """
+    heads, seqs, pluses, quals = lines[0::4], lines[1::4], lines[2::4], lines[3::4]
+    if lines and not _is_fastq(heads, seqs, pluses, quals):
+        bad, error = _fastq_error(lines, path, line)
+        # Only blank lines may follow the reads
+        if any(blank.strip() for blank in lines[bad:]) or not at_end():
+            raise ValueError(error)
+        del heads[bad // 4 :]
+    names = [head.split(None, 1)[0][1:] for head in heads]
+    return zip(names, seqs, quals)
 
 
 def _is_fastq(heads, seqs, pluses, quals):
@@ -518,35 +582,406 @@ def _blank(rest, handle):
     return not any(data.strip() for data in iter(lambda: handle.read(_READ_SIZE), b""))
 
 
+def _chunks(handle, n_lines):
+    """Yield the lines of an open FASTQ file n_lines at a time, until its end:
+    (data, last), data the bytes of the lines, and last whether only blank
+    lines, which are not yielded, follow them in the file.
+
+    A worker process is sent a chunk of each file: the file is read, and its
+    lines counted, here, in a thread of its own (_Ahead), as fast as
+    bytes.count goes.
+    """
+    blocks, counts = [], []
+    eof = False
+
+    def read():
+        nonlocal eof
+        block = handle.read(_READ_SIZE)
+        if block:
+            blocks.append(block)
+            counts.append(block.count(b"\n"))
+        eof = not block
+
+    while True:
+        while sum(counts) < n_lines and not eof:
+            read()
+        if sum(counts) < n_lines:
+            # The end of the file
+            data = b"".join(blocks)
+            if data:
+                yield data, True
+            return
+        # The chunk ends in the last block, after its newline number n
+        block, count = blocks.pop(), counts.pop()
+        n = n_lines - sum(counts)
+        end = _after_newline(block, n)
+        data = b"".join([*blocks, block[:end]])
+        blocks, counts = [block[end:]], [count - n]
+        while not eof and _all_blank(blocks):
+            read()
+        last = _all_blank(blocks)
+        yield data, last
+        if last:
+            return
+
+
+def _after_newline(data, n):
+    """The index in data after its n-th newline: data has n newlines or more."""
+    start, end = 0, len(data)
+    # The n-th newline after start is before end: the range is halved down to
+    # a few lines, which are searched one by one
+    while end - start > 4096:
+        middle = (start + end) // 2
+        count = data.count(b"\n", start, middle)
+        if count < n:
+            start, n = middle, n - count
+        else:
+            end = middle
+    for _ in range(n):
+        start = data.index(b"\n", start) + 1
+    return start
+
+
+def _all_blank(blocks):
+    """Whether blocks, a list of bytes, hold only blank lines, or nothing."""
+    return all(not block or block.isspace() for block in blocks)
+
+
+def _read_chunks(files):
+    """Yield the reads of FASTQ files, _BATCH reads of each at a time: (line,
+    lasts, chunks), line the number of their first line in the files, and
+    for each file whether only blank lines follow, and the chunk, as _chunks
+    yields them, 4 * _BATCH lines at a time, in files. They stop with the
+    shortest file, as zip does."""
+    for k, parts in enumerate(zip(*files)):
+        chunks, lasts = zip(*parts)
+        yield k * 4 * _BATCH + 1, lasts, chunks
+
+
+def _cut_chunk(chunks, paths, line, lasts, sites, mode, seed_size):
+    """Cut the reads of a chunk of each FASTQ file, as _read_chunks yields
+    them, in a worker process.
+
+    Returns
+    -------
+    tuple
+        The number of reads, or read pairs, read, and of new reads, or pairs,
+        written, and the new reads of each new file, a gzip member, or b""
+        if there are none.
+    """
+    reads = [
+        _chunk_records(chunk, path, line, last) for chunk, path, last in zip(chunks, paths, lasts)
+    ]
+    outs = [io.BytesIO() for _ in range(1 if mode == "single" else 2)]
+    n_reads, n_new = _cut_reads(reads, sites, mode, seed_size, outs)
+    return n_reads, n_new, [_member(out.getvalue()) for out in outs]
+
+
+def _member(data):
+    """A gzip member of data, compressed by isal, or b"" if data is: without a
+    time, the same for the same data."""
+    return isal_zlib.compress(data, _COMPRESS_LEVEL, wbits=31) if data else b""
+
+
+def _cut_in_workers(handles, paths, args, outs, n_workers):
+    """Cut the reads of the open FASTQ files in n_workers worker processes,
+    each sent a chunk of _BATCH reads, or read pairs, of each file at a time,
+    and write their new reads, compressed, to outs in order. A file that holds
+    only one chunk is cut here, as no worker would cut it faster.
+
+    Parameters
+    ----------
+    handles : list
+        The FASTQ files, open, as _open_fastq opens them.
+    paths : list of str
+        Their paths, which errors name.
+    args : tuple
+        The ligation sites' pattern, as bytes, the mode and the seed size.
+    outs : list of _GzipWriter
+        The new files.
+    n_workers : int
+        The number of worker processes.
+
+    Returns
+    -------
+    tuple of int
+        The number of reads, or read pairs, read, and of new reads, or pairs,
+        written.
+    """
+    with contextlib.ExitStack() as stack:
+        files = [stack.enter_context(_Ahead(_chunks(handle, 4 * _BATCH))) for handle in handles]
+        chunks = _read_chunks(files)
+        first = list(itertools.islice(chunks, 2))
+        if len(first) < 2:
+            pattern, mode, seed_size = args
+            sites = re.compile(pattern)
+            results = (
+                _cut_chunk(chunk, paths, line, lasts, sites, mode, seed_size)
+                for line, lasts, chunk in first
+            )
+            return _write_results(results, outs)
+        workers = stack.enter_context(_Workers(n_workers, (paths, *args), len(outs)))
+        return _write_results(workers.map(itertools.chain(first, chunks)), outs)
+
+
+def _write_results(results, outs):
+    """Write the new reads of each chunk of results, as _cut_chunk returns
+    them, to outs, and return the number of reads, or read pairs, read, and
+    of new reads, or pairs, written."""
+    n_reads = n_new = 0
+    for n_chunk_reads, n_chunk_new, members in results:
+        n_reads += n_chunk_reads
+        n_new += n_chunk_new
+        for out, member in zip(outs, members):
+            out.write(member, compressed=True)
+    return n_reads, n_new
+
+
+class _Workers:
+    """Worker processes that cut chunks of reads, as _read_chunks yields them,
+    and send back their new reads, compressed: spawned, they load this module
+    from its file (_WORKER), and run _serve.
+
+    Parameters
+    ----------
+    n : int
+        The number of processes.
+    args : tuple
+        The paths of the FASTQ files, the ligation sites' pattern, as bytes,
+        the mode and the seed size.
+    n_outs : int
+        The number of new files.
+    """
+
+    def __init__(self, n, args, n_outs):
+        context = multiprocessing.get_context("spawn")
+        self._n_outs = n_outs
+        self._processes, self._tasks, self._results = [], [], []
+        try:
+            with _hidden_main():
+                for _ in range(n):
+                    task_end, tasks = context.Pipe(duplex=False)
+                    results, result_end = context.Pipe(duplex=False)
+                    self._tasks.append(_widened(tasks))
+                    self._results.append(_widened(results))
+                    with task_end, result_end:
+                        process = context.Process(
+                            target=exec,
+                            args=(
+                                _WORKER,
+                                {"path": __file__, "args": (task_end, result_end, *args)},
+                            ),
+                            daemon=True,
+                        )
+                        process.start()
+                    self._processes.append(process)
+        except BaseException:
+            self.__exit__(*sys.exc_info())
+            raise
+
+    def map(self, chunks):
+        """Yield what _cut_chunk returns for each of chunks, in order: chunk k
+        is sent to worker k modulo their number, once it has sent back its
+        last chunk's new reads, so that no pipe is ever full both ways."""
+        busy = collections.deque()
+        for k, (line, lasts, data) in enumerate(chunks):
+            if len(busy) == len(self._processes):
+                yield self._receive(busy.popleft())
+            worker = k % len(self._processes)
+            tasks = self._tasks[worker]
+            try:
+                tasks.send((line, lasts))
+                for chunk in data:
+                    tasks.send_bytes(chunk)
+            except OSError:
+                raise self._stopped(worker) from None
+            busy.append(worker)
+        while busy:
+            yield self._receive(busy.popleft())
+
+    def _receive(self, worker):
+        """What _cut_chunk returned for the last chunk sent to worker, or the
+        error it sent back, raised."""
+        results = self._results[worker]
+        try:
+            kind, *details = results.recv()
+            if kind == "cut":
+                return (*details, [results.recv_bytes() for _ in range(self._n_outs)])
+        except EOFError:
+            raise self._stopped(worker) from None
+        if kind == "unsorted":
+            raise _Unsorted(*details)
+        if kind == "invalid":
+            raise ValueError(details[0])
+        raise RuntimeError(f"A worker process of hicstuff cutsite failed:\n{details[0]}")
+
+    def _stopped(self, worker):
+        """The error of a worker process that stopped."""
+        process = self._processes[worker]
+        process.join(1)
+        return RuntimeError(
+            f"A worker process of hicstuff cutsite stopped, with exit code {process.exitcode}."
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, error_type, *_):
+        # A worker that has nothing more to read stops; after an error, a
+        # worker still cutting is stopped
+        for tasks in self._tasks:
+            tasks.close()
+        for process in self._processes:
+            if error_type is not None:
+                process.terminate()
+            process.join()
+        for results in self._results:
+            results.close()
+
+
+def _widened(connection):
+    """connection, its pipe widened to 1 MB where the system allows it
+    (Linux): a chunk is sent in fewer, larger writes, nearly twice as fast."""
+    with contextlib.suppress(AttributeError, OSError):
+        fcntl.fcntl(connection.fileno(), fcntl.F_SETPIPE_SZ, 1 << 20)
+    return connection
+
+
+@contextlib.contextmanager
+def _hidden_main():
+    """Hide the __main__ module from the processes spawned meanwhile, which
+    would run it again: a script that cuts reads need not guard its code with
+    ``if __name__ == "__main__":``."""
+    main = sys.modules.get("__main__")
+    sys.modules["__main__"] = types.ModuleType("__main__")
+    try:
+        yield
+    finally:
+        if main is None:
+            del sys.modules["__main__"]
+        else:
+            sys.modules["__main__"] = main
+
+
+def _serve(tasks, results, paths, pattern, mode, seed_size):
+    """The loop of a worker process: cut each chunk of reads that tasks
+    receives, until the pipe is closed, and send by results what _cut_chunk
+    returns, ("cut", n_reads, n_new) followed by the bytes of each member.
+
+    An error is sent rather than raised: ("unsorted", name, name_rev),
+    ("invalid", message) for a file that is not FASTQ, or ("failed",
+    traceback) for any other.
+    """
+    sites = re.compile(pattern)
+    with tasks, results, contextlib.suppress(EOFError, BrokenPipeError):
+        while True:
+            line, lasts = tasks.recv()
+            chunks = [tasks.recv_bytes() for _ in lasts]
+            try:
+                n_reads, n_new, members = _cut_chunk(
+                    chunks, paths, line, lasts, sites, mode, seed_size
+                )
+            except _Unsorted as unsorted:
+                results.send(("unsorted", *unsorted.args))
+            except ValueError as error:
+                results.send(("invalid", str(error)))
+            except Exception:
+                results.send(("failed", traceback.format_exc()))
+            else:
+                results.send(("cut", n_reads, n_new))
+                for member in members:
+                    results.send_bytes(member)
+
+
+class _Ahead:
+    """The items of an iterable, made in a thread of their own, up to size of
+    them ahead of the one that reads them: the chunks of a FASTQ file, read,
+    decompressed and counted while those before them are sent to the worker
+    processes.
+
+    An error of the thread is raised when its reader reaches it; on exit, the
+    thread is stopped.
+    """
+
+    def __init__(self, iterable, size=4):
+        self._queue = queue.Queue(size)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._fill, args=(iterable,), daemon=True)
+        self._thread.start()
+
+    def _fill(self, iterable):
+        # Each item, then (None, None) at the end, or (None, error); an item
+        # is never None
+        try:
+            for item in iterable:
+                if not self._put((item, None)):
+                    return
+            end = (None, None)
+        except Exception as error:
+            end = (None, error)
+        self._put(end)
+
+    def _put(self, entry):
+        """Put entry in the queue, unless the thread is stopped meanwhile:
+        whether it was put."""
+        while not self._stop.is_set():
+            with contextlib.suppress(queue.Full):
+                self._queue.put(entry, timeout=0.05)
+                return True
+        return False
+
+    def __iter__(self):
+        while True:
+            item, error = self._queue.get()
+            if error is not None:
+                raise error
+            if item is None:
+                return
+            yield item
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self._stop.set()
+        self._thread.join()
+
+
 class _GzipWriter:
-    """A gzipped file, compressed by isal in a thread of its own: isal releases
-    the GIL while it compresses, and the reads are cut meanwhile.
+    """A gzipped file written in a thread of its own, a gzip member for each
+    batch of reads: isal compresses it there, and releases the GIL while the
+    reads are cut meanwhile, unless a worker process compressed it.
 
     An error of the thread is raised by the next write, or on exit.
     """
 
     def __init__(self, path):
-        self._handle = igzip.open(path, "wb", compresslevel=_COMPRESS_LEVEL)
+        self._handle = open(path, "wb")
         self._queue = queue.Queue(4)
         self._error = None
-        self._thread = threading.Thread(target=self._compress, daemon=True)
+        self._empty = True
+        self._thread = threading.Thread(target=self._write, daemon=True)
         self._thread.start()
 
-    def _compress(self):
+    def _write(self):
         # Until None, the end; after an error, the queue is only emptied, so
         # that the thread filling it is never blocked
-        while (data := self._queue.get()) is not None:
+        while (batch := self._queue.get()) is not None:
             if self._error is None:
+                data, compressed = batch
                 try:
-                    self._handle.write(data)
+                    self._handle.write(data if compressed else _member(data))
+                    self._empty = False
                 except Exception as error:
                     self._error = error
 
-    def write(self, data):
-        """Compress and write data, bytes, in the thread."""
+    def write(self, data, compressed=False):
+        """Write a batch of reads, data, bytes, as a gzip member: compressed in
+        the thread, unless compressed is True. An empty batch writes nothing."""
         if self._error is not None:
             raise self._error
-        self._queue.put(data)
+        if data:
+            self._queue.put((data, compressed))
 
     def __enter__(self):
         return self
@@ -555,6 +990,9 @@ class _GzipWriter:
         self._queue.put(None)
         self._thread.join()
         try:
+            if self._empty and self._error is None:
+                # A gzip file without reads, rather than an empty file
+                self._handle.write(isal_zlib.compress(b"", _COMPRESS_LEVEL, wbits=31))
             self._handle.close()
         except Exception as error:
             self._error = self._error or error

@@ -1,11 +1,17 @@
 """Cutting reads at ligation sites: reading the reads, the threads that compress
-the new ones and their errors, and the pairs written."""
+the new ones and their errors, the worker processes that cut them, and the
+pairs written."""
 
+import ast
 import gzip
+import multiprocessing
+import os
+import re
 import subprocess as sp
 import sys
 import threading
 import time
+import zlib
 
 import pysam
 import pytest
@@ -24,13 +30,15 @@ multiprocessing.set_start_method("spawn", force=True)
 import hicstuff.cutsite as hcc
 
 print("script body runs", flush=True)
+# Chunks of 1000 read pairs: worker processes cut them
+hcc._BATCH = 1000
 hcc.cut_ligation_sites(*sys.argv[1:5], "DpnII", "for_vs_rev", 20, 4)
 """
 
 
 def test_cutsite_needs_no_main_guard(tmp_path):
-    """A script without `if __name__ == "__main__":` can cut reads where
-    processes are spawned (macOS, and forkserver from Python 3.14)."""
+    """A script without `if __name__ == "__main__":` can cut reads in worker
+    processes, which are spawned, and would run the script again."""
     script = tmp_path / "unguarded.py"
     script.write_text(UNGUARDED_SCRIPT)
     out_for, out_rev = tmp_path / "for.fq.gz", tmp_path / "rev.fq.gz"
@@ -96,38 +104,59 @@ def test_cutsite_refuses_unknown_mode(tmp_path):
         )
 
 
-class _FullDisk:
-    """A gzipped file that cannot be written, nor closed."""
-
-    def write(self, data):
-        raise OSError(28, "No space left on device")
-
-    def close(self):
-        raise OSError(28, "No space left on device")
+#: A file that is always full, on Linux.
+FULL = "/dev/full"
+needs_full = pytest.mark.skipif(not os.path.exists(FULL), reason=f"no {FULL}")
 
 
+@needs_full
 @pytest.mark.parametrize("raised_by", ["write", "exit"])
-def test_gzip_writer_raises_errors_of_its_thread(raised_by, tmp_path, monkeypatch):
-    """An error of the thread that compresses is raised by the next write, or on
+def test_gzip_writer_raises_errors_of_its_thread(raised_by):
+    """An error of the thread that writes is raised by the next write, or on
     exit, and the thread ends."""
-    monkeypatch.setattr(hcc.igzip, "open", lambda *args, **kwargs: _FullDisk())
     threads = threading.active_count()
-    with pytest.raises(OSError, match="No space left"), hcc._GzipWriter("full.fq.gz") as writer:
-        writer.write(b"@r1\nACGT\n+\nIIII\n")
+    with pytest.raises(OSError, match="No space left"), hcc._GzipWriter(FULL) as writer:
         if raised_by == "write":
+            # More than the file's buffer: written at once
+            writer.write(os.urandom(1 << 20))
             while writer._error is None:
                 time.sleep(0.001)
             writer.write(b"@r2\nACGT\n+\nIIII\n")
+        else:
+            # Less: written as the file is closed
+            writer.write(b"@r1\nACGT\n+\nIIII\n")
     assert threading.active_count() == threads
 
 
-def test_cutsite_raises_errors_of_compression(tmp_path, monkeypatch):
-    monkeypatch.setattr(hcc.igzip, "open", lambda *args, **kwargs: _FullDisk())
-    monkeypatch.setattr(hcc, "_BATCH", 10)
+@needs_full
+@pytest.mark.parametrize("n_cpu", [1, 2])
+def test_cutsite_raises_errors_of_writing(n_cpu, monkeypatch):
+    """A new file that cannot be written stops the run, its threads, and its
+    worker processes."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
     threads = threading.active_count()
     with pytest.raises(OSError, match="No space left"):
-        hcc.cut_ligation_sites(FOR, REV, "for.fq.gz", "rev.fq.gz", "DpnII", "for_vs_rev", 20)
+        hcc.cut_ligation_sites(FOR, REV, FULL, FULL, "DpnII", "for_vs_rev", 20, n_cpu)
     assert threading.active_count() == threads
+    assert multiprocessing.active_children() == []
+
+
+def test_gzip_writer_writes_members(tmp_path):
+    """Each batch of reads is a gzip member, compressed here or not; an empty
+    batch writes none, and a file without reads is a gzip file of nothing."""
+    path = tmp_path / "out.fq.gz"
+    with hcc._GzipWriter(str(path)) as writer:
+        writer.write(b"@r1\nACGT\n+\nIIII\n")
+        writer.write(b"")
+        writer.write(hcc._member(b"@r2\nGG\n+\nII\n"), compressed=True)
+    data = path.read_bytes()
+    assert data == hcc._member(b"@r1\nACGT\n+\nIIII\n") + hcc._member(b"@r2\nGG\n+\nII\n")
+    assert gzip.decompress(data) == b"@r1\nACGT\n+\nIIII\n@r2\nGG\n+\nII\n"
+    # Without a time, or a name: the same data, the same bytes
+    assert data[4:8] == b"\0\0\0\0"
+    with hcc._GzipWriter(str(path)) as writer:
+        writer.write(b"")
+    assert gzip.decompress(path.read_bytes()) == b""
 
 
 #: Reads with an Illumina comment, a tab, a mate suffix, no bases, lowercase
@@ -149,10 +178,21 @@ ODD_RECORDS = [
 ]
 
 
-def _records(path):
-    """The (name, sequence, quality) of each read of a FASTQ file."""
+def _records(path, chunk=None):
+    """The (name, sequence, quality) of each read of a FASTQ file, read as a
+    whole, or in chunks of chunk lines, as worker processes are sent them."""
     with hcc._open_fastq(str(path)) as handle:
-        return list(hcc._fastq_records(handle, str(path)))
+        if chunk is None:
+            return list(hcc._fastq_records(handle, str(path)))
+        return [
+            record
+            for k, (data, last) in enumerate(hcc._chunks(handle, chunk))
+            for record in hcc._chunk_records(data, str(path), k * chunk + 1, last)
+        ]
+
+
+#: A FASTQ file read as a whole, or in chunks of 4 or 8 lines.
+CHUNKS = pytest.mark.parametrize("chunk", [None, 4, 8], ids=["whole", "chunks-4", "chunks-8"])
 
 
 @pytest.mark.parametrize("compression", ["plain", "gzip", "bgzf"])
@@ -182,15 +222,16 @@ def test_read_fastq(compression, tmp_path):
     ids=["crlf", "no-last-newline", "blank-line", "blank-lines", "last-read-empty"],
 )
 @pytest.mark.parametrize("read_size", [1, 2, 3, 7, 64, 1 << 22])
-def test_read_fastq_in_blocks(text, read_size, tmp_path, monkeypatch):
-    """Reads are read whole wherever the blocks read end, from files with
-    Windows newlines, no newline at their end, or blank lines after their last
-    read."""
+@CHUNKS
+def test_read_fastq_in_blocks(text, read_size, chunk, tmp_path, monkeypatch):
+    """Reads are read whole wherever the blocks read end, and the chunks, from
+    files with Windows newlines, no newline at their end, or blank lines after
+    their last read."""
     monkeypatch.setattr(hcc, "_READ_SIZE", read_size)
     path = tmp_path / "reads.fq"
     path.write_bytes(text.encode())
     expected = ODD_RECORDS + ([(b"r6", b"", b"")] if "@r6" in text else [])
-    assert _records(path) == expected
+    assert _records(path, chunk) == expected
 
 
 @pytest.mark.parametrize(
@@ -209,13 +250,38 @@ def test_read_fastq_in_blocks(text, read_size, tmp_path, monkeypatch):
     ids=["fasta", "truncated", "wrapped", "lengths", "blank-line", "blank-lines"],
 )
 @pytest.mark.parametrize("read_size", [3, 1 << 22])
-def test_read_fastq_refuses_other_files(text, error, read_size, tmp_path, monkeypatch):
-    """A file that is not FASTQ of 4-line records is refused, its line named."""
+@CHUNKS
+def test_read_fastq_refuses_other_files(text, error, read_size, chunk, tmp_path, monkeypatch):
+    """A file that is not FASTQ of 4-line records is refused, its line named,
+    whether read as a whole or in chunks."""
     monkeypatch.setattr(hcc, "_READ_SIZE", read_size)
     path = tmp_path / "reads.fq"
     path.write_text(text)
     with pytest.raises(ValueError, match=error):
-        _records(path)
+        _records(path, chunk)
+
+
+@pytest.mark.parametrize("read_size", [1, 7, 4096, 1 << 22])
+@pytest.mark.parametrize("trailing", ["", "\n\n \n\n\n\n\n\n\n\n\n"], ids=["none", "blank-lines"])
+def test_chunks(read_size, trailing, tmp_path, monkeypatch):
+    """A FASTQ file is read in chunks of a number of lines, wherever the blocks
+    read end: the last one marked, and the blank lines after it dropped."""
+    monkeypatch.setattr(hcc, "_READ_SIZE", read_size)
+    text = _fastq(*((f"r{k}", "ACGT" * (k % 7)) for k in range(1000))) + trailing
+    path = tmp_path / "reads.fq"
+    path.write_text(text)
+    with hcc._open_fastq(str(path)) as handle:
+        chunks = list(hcc._chunks(handle, 400))
+    assert [data.count(b"\n") for data, _ in chunks] == [400] * 10
+    assert [last for _, last in chunks] == [False] * 9 + [True]
+    assert b"".join(data for data, _ in chunks) == text.rstrip().encode() + b"\n"
+
+
+def test_chunks_of_a_file_without_reads(tmp_path):
+    path = tmp_path / "reads.fq"
+    path.write_text("")
+    with hcc._open_fastq(str(path)) as handle:
+        assert list(hcc._chunks(handle, 8)) == []
 
 
 def _cut_reads(tmp_path, reads_for, reads_rev, enzyme, mode, seed_size=20):
@@ -418,6 +484,254 @@ def test_cutsite_writes_what_write_pair_writes(mode, enzyme, tmp_path, monkeypat
         assert (f_for.read(), f_rev.read()) == (expected_for, expected_rev)
     # Some reads were cut into several pairs
     assert n_pairs > len(reads)
+
+
+@pytest.mark.parametrize("mode", hcc.MODES)
+def test_cutsite_same_files_whatever_n_cpu(mode, tmp_path, monkeypatch):
+    """Worker processes write the same files, byte for byte, as cutting the
+    reads here: a gzip member for each chunk of _BATCH read pairs."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
+    files = {}
+    for n_cpu in (1, 3):
+        outs = [tmp_path / f"{n_cpu}_R1.fq.gz", tmp_path / f"{n_cpu}_R2.fq.gz"]
+        if mode == "single":
+            outs[1] = None
+        hcc.cut_ligation_sites(
+            FOR, REV, *(out and str(out) for out in outs), "DpnII", mode, 20, n_cpu
+        )
+        files[n_cpu] = [out.read_bytes() for out in outs if out]
+    assert files[1] == files[3]
+    # 10,000 read pairs: 10 members
+    for data in files[1]:
+        members = 0
+        while data:
+            unzip = zlib.decompressobj(31)
+            unzip.decompress(data)
+            data = unzip.unused_data
+            members += 1
+        assert members == 10
+
+
+@pytest.mark.parametrize("batch, started", [(1000, True), (10_000, False)])
+def test_cutsite_starts_workers_for_two_chunks(batch, started, tmp_path, monkeypatch):
+    """Worker processes cut the reads of two chunks or more; one chunk is cut
+    here, as no worker would cut it faster."""
+    monkeypatch.setattr(hcc, "_BATCH", batch)
+    workers = []
+
+    class Workers(hcc._Workers):
+        def __init__(self, *args):
+            workers.append(args)
+            super().__init__(*args)
+
+    monkeypatch.setattr(hcc, "_Workers", Workers)
+    outs = [str(tmp_path / "R1.fq.gz"), str(tmp_path / "R2.fq.gz")]
+    hcc.cut_ligation_sites(FOR, REV, *outs, "DpnII", "for_vs_rev", 20, 2)
+    assert bool(workers) == started
+    assert gzip.open(outs[0]).read().count(b"\n") > 40_000
+
+
+def _shuffled_rev(tmp_path):
+    """REV, its reads 1001 and 1002 swapped: in the second chunk of 1000."""
+    with gzip.open(REV, "rb") as handle:
+        lines = handle.read().splitlines(keepends=True)
+    lines[4000:4008] = lines[4004:4008] + lines[4000:4004]
+    path = tmp_path / "rev.fq"
+    path.write_bytes(b"".join(lines))
+    return str(path)
+
+
+@pytest.mark.parametrize("n_cpu", [1, 2])
+def test_cutsite_stops_on_unsorted_reads_in_workers(n_cpu, tmp_path, monkeypatch, caplog):
+    """Reads not in the same order, cut in a worker process, stop the run, and
+    are logged here."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
+    rev = _shuffled_rev(tmp_path)
+    threads = threading.active_count()
+    with pytest.raises(SystemExit), caplog.at_level("ERROR", logger="hicstuff"):
+        hcc.cut_ligation_sites(
+            FOR, rev, *(str(tmp_path / f"R{k}.fq.gz") for k in (1, 2)), "DpnII", "all", 20, n_cpu
+        )
+    assert any("not sorted" in message for message in caplog.messages)
+    assert threading.active_count() == threads
+    assert multiprocessing.active_children() == []
+
+
+@pytest.mark.parametrize("n_cpu", [1, 2])
+def test_cutsite_refuses_other_files_in_workers(n_cpu, tmp_path, monkeypatch):
+    """A file that is not FASTQ is refused by a worker process, which names its
+    line as this process would."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
+    with gzip.open(FOR, "rb") as handle:
+        lines = handle.read().splitlines(keepends=True)
+    lines[6002] = b"-\n"
+    path = tmp_path / "for.fq"
+    path.write_bytes(b"".join(lines))
+    with pytest.raises(ValueError, match="line 6003, of read .*, is not a \\+ line"):
+        hcc.cut_ligation_sites(
+            str(path),
+            REV,
+            *(str(tmp_path / f"R{k}.fq.gz") for k in (1, 2)),
+            "DpnII",
+            "pile",
+            20,
+            n_cpu,
+        )
+    assert multiprocessing.active_children() == []
+
+
+def test_cutsite_raises_errors_of_workers(tmp_path, monkeypatch):
+    """Any other error of a worker process stops the run, with its traceback."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
+    outs = [str(tmp_path / "R1.fq.gz"), str(tmp_path / "R2.fq.gz")]
+    with pytest.raises(RuntimeError, match="(?s)worker process .* failed.*TypeError"):
+        hcc.cut_ligation_sites(FOR, REV, *outs, "DpnII", "for_vs_rev", None, 2)
+    assert multiprocessing.active_children() == []
+
+
+def _chunk_of(path, n_reads):
+    """The first n_reads reads of a FASTQ file, as _read_chunks yields them."""
+    with gzip.open(path, "rb") as handle:
+        lines = handle.read().splitlines(keepends=True)
+    return 1, (False,), (b"".join(lines[: 4 * n_reads]),)
+
+
+def test_workers_stopped(monkeypatch):
+    """A worker process that stops is an error."""
+    pattern = hcd.gen_enzyme_religation_regex("DpnII").pattern.encode()
+    with pytest.raises(RuntimeError, match="stopped, with exit code -9"):
+        with hcc._Workers(2, ([FOR], pattern, "single", 20), 1) as workers:
+            results = workers.map(iter([_chunk_of(FOR, 10)] * 3))
+            assert next(results)[0] == 10
+            # Worker 0, which cut the first chunk, would cut the third
+            workers._processes[0].kill()
+            workers._processes[0].join()
+            list(results)
+    assert multiprocessing.active_children() == []
+
+
+#: A read of 30 bases without a site, and the same in FASTQ.
+READ_30 = b"@r1\n" + b"A" * 30 + b"\n+\n" + b"I" * 30 + b"\n"
+
+
+@pytest.mark.parametrize(
+    "paths, mode, seed_size, chunks, sent",
+    [
+        (["r.fq"], "single", 20, [READ_30], ("cut", 1, 1)),
+        (
+            ["r.fq"],
+            "single",
+            20,
+            [b">r1\nACGT\n"],
+            ("invalid", "r.fq is not a FASTQ file: line 1 does not start a read with @."),
+        ),
+        (
+            ["r1.fq", "r2.fq"],
+            "pile",
+            20,
+            [READ_30, READ_30.replace(b"r1", b"r2")],
+            ("unsorted", b"r1", b"r2"),
+        ),
+        (["r.fq"], "single", None, [READ_30], "failed"),
+    ],
+    ids=["cut", "invalid", "unsorted", "failed"],
+)
+def test_serve(paths, mode, seed_size, chunks, sent):
+    """A worker cuts each chunk it receives, and sends back its new reads, or
+    its error, and stops when its pipe is closed."""
+    task_end, tasks = multiprocessing.Pipe(duplex=False)
+    results, result_end = multiprocessing.Pipe(duplex=False)
+    pattern = hcd.gen_enzyme_religation_regex("DpnII").pattern.encode()
+    worker = threading.Thread(
+        target=hcc._serve, args=(task_end, result_end, paths, pattern, mode, seed_size)
+    )
+    worker.start()
+    for _ in range(2):
+        tasks.send((1, (True,) * len(chunks)))
+        for chunk in chunks:
+            tasks.send_bytes(chunk)
+        got = results.recv()
+        if sent == "failed":
+            assert got[0] == "failed"
+            assert "TypeError" in got[1]
+        else:
+            assert got == sent
+        if got[0] == "cut":
+            assert gzip.decompress(results.recv_bytes()) == b"@r1:10\n" + READ_30[4:]
+    tasks.close()
+    worker.join()
+    with pytest.raises(EOFError):
+        results.recv()
+
+
+def test_workers_report_a_worker_stopped_while_cutting():
+    """A worker process that stops before it sends back its chunk's new reads is
+    an error, with its exit code."""
+    pattern = hcd.gen_enzyme_religation_regex("DpnII").pattern.encode()
+    with pytest.raises(RuntimeError, match="stopped, with exit code 1"):
+        with hcc._Workers(1, ([FOR], pattern, "single", 20), 1) as workers:
+            # Not a chunk: the worker fails outside of the chunk it cuts
+            workers._tasks[0].send(None)
+            workers._receive(0)
+    assert multiprocessing.active_children() == []
+
+
+def test_workers_stop_those_started_if_one_cannot_be(monkeypatch):
+    calls = []
+
+    def widened(connection):
+        calls.append(connection)
+        if len(calls) > 2:
+            raise OSError("no more pipes")
+        return connection
+
+    monkeypatch.setattr(hcc, "_widened", widened)
+    pattern = hcd.gen_enzyme_religation_regex("DpnII").pattern.encode()
+    with pytest.raises(OSError, match="no more pipes"):
+        hcc._Workers(3, ([FOR], pattern, "single", 20), 1)
+    assert multiprocessing.active_children() == []
+
+
+def test_hidden_main_without_main(monkeypatch):
+    """Without a __main__ module, as when Python is embedded, one is made up
+    while processes are spawned, then removed."""
+    monkeypatch.delitem(sys.modules, "__main__")
+    with hcc._hidden_main():
+        assert not hasattr(sys.modules["__main__"], "__file__")
+    assert "__main__" not in sys.modules
+
+
+def test_ahead_raises_errors_of_its_thread():
+    """An error of the thread is raised where it reads the items, after those
+    made before it; on exit, the thread ends, though items are left."""
+
+    def items():
+        yield 1
+        yield 2
+        raise ValueError("not FASTQ")
+
+    threads = threading.active_count()
+    with hcc._Ahead(items()) as ahead:
+        got = []
+        with pytest.raises(ValueError, match="not FASTQ"):
+            got.extend(ahead)
+    assert got == [1, 2]
+    with hcc._Ahead(iter(range(100)), size=2) as ahead:
+        assert next(iter(ahead)) == 0
+    assert threading.active_count() == threads
+
+
+def test_cutsite_imports_nothing_of_hicstuff():
+    """A worker process loads the module from its file, alone: at the top, it
+    imports nothing of hicstuff, which would take a worker 2 s and 200 MB."""
+    with open(hcc.__file__) as handle:
+        tree = ast.parse(handle.read())
+    modules = [
+        alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names
+    ]
+    modules += [node.module for node in tree.body if isinstance(node, ast.ImportFrom)]
+    assert modules
+    assert not [module for module in modules if re.match(r"hicstuff\b", module)]
 
 
 def test_cutsite_read():

@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 from click.testing import CliRunner
 
+import hicstuff.cutsite as hcc
 import hicstuff.distance_law as hcdl
 import hicstuff.io as hio
 import hicstuff.iteralign as hci
@@ -252,6 +253,24 @@ def test_cutsite_single(runner, synthetic_lib, tmp_path, paired):
         for (name, mate), seq in zip(names[[0, 1]].itertuples(index=False), lines[1::4])
         if not (name in junk and mate == "1")
     )
+
+
+@pytest.mark.parametrize("mode", ["for_vs_rev", "single"])
+def test_cutsite_same_files_whatever_threads(runner, synthetic_lib, tmp_path, monkeypatch, mode):
+    """-t 3 cuts the reads in 3 worker processes, a chunk of 1000 read pairs at
+    a time here, and writes the same files, byte for byte, as -t 1."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
+    files = {}
+    for threads in ("1", "3"):
+        prefix = tmp_path / threads / "cut"
+        invoke(
+            runner,
+            *("cutsite", "-F", synthetic_lib.reads1, "-R", synthetic_lib.reads2),
+            *("-e", "DpnII", "-m", mode, "-p", prefix, "-t", threads),
+        )
+        files[threads] = {path.name: path.read_bytes() for path in prefix.parent.iterdir()}
+    assert files["1"] == files["3"]
+    assert len(files["1"]) == (1 if mode == "single" else 2)
 
 
 def test_cutsite_needs_r2_but_with_single(runner, synthetic_lib, tmp_path):
