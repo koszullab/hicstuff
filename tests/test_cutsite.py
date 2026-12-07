@@ -261,6 +261,14 @@ def test_read_fastq_refuses_other_files(text, error, read_size, chunk, tmp_path,
         _records(path, chunk)
 
 
+def test_fastq_error_needs_a_wrong_record():
+    """The error of records that are FASTQ, which _is_fastq never asks for,
+    is a bug of the reader's, rather than a line of the file named."""
+    lines = b"@r1\nACGT\n+\nIIII\n@r2\nAC\n+\nII".split(b"\n")
+    with pytest.raises(AssertionError, match="none of them is"):
+        hcc._fastq_error(lines, "reads.fq", 1)
+
+
 @pytest.mark.parametrize("read_size", [1, 7, 4096, 1 << 22])
 @pytest.mark.parametrize("trailing", ["", "\n\n \n\n\n\n\n\n\n\n\n"], ids=["none", "blank-lines"])
 def test_chunks(read_size, trailing, tmp_path, monkeypatch):
