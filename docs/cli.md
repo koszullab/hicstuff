@@ -181,7 +181,8 @@ hicstuff iteralign -g genome.fa -o R1.bam -t 8 R1.fq.gz
 ### `cutsite` { #cutsite }
 
 Cut the reads of a pair of FASTQ files at the ligation sites of the enzymes,
-and pair the pieces again. **API:** `hicstuff.cutsite.cut_ligation_sites`.
+and pair the pieces again, or write them as single-end reads (`-m single`).
+**API:** `hicstuff.cutsite.cut_ligation_sites`.
 **Guide:** [Aligning reads](guides/alignment.md#hicstuff-cutsite).
 
 ```console
@@ -191,10 +192,10 @@ hicstuff cutsite [OPTIONS]
 | Option | Default | Description |
 |---|---|---|
 | `-F, --forward` | *required* | The R1 FASTQ file. |
-| `-R, --reverse` | *required* | The R2 FASTQ file, its reads in the same order. |
-| `-p, --prefix` | *required* | Output prefix: writes `<prefix>_R1.fq.gz` and `<prefix>_R2.fq.gz`. |
+| `-R, --reverse` | *required*, except with `-m single` | The R2 FASTQ file, its reads in the same order. With `-m single` and without it, the reads of `-F` are cut alone. |
+| `-p, --prefix` | *required* | Output prefix: writes `<prefix>_R1.fq.gz` and `<prefix>_R2.fq.gz`, or `<prefix>.fq.gz` with `-m single`. |
 | `-e, --enzyme` | *required* | Restriction enzyme, or several separated by commas. |
-| `-m, --mode` | `for_vs_rev` | The pieces paired: each of R1 with each of R2 (`for_vs_rev`), every two (`all`), or those next to each other (`pile`). |
+| `-m, --mode` | `for_vs_rev` | The pieces paired: each of R1 with each of R2 (`for_vs_rev`), every two (`all`), or those next to each other (`pile`); or none, each piece written once as a single-end read (`single`). |
 | `-s, --seed-size` | `20` | A read is cut at a site only when the piece before it is longer than this; a shorter last piece is dropped. |
 | `-t, --threads` | `1` | Unused: each file is read, or written, by a thread of its own. |
 

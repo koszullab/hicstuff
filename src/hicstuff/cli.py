@@ -417,13 +417,18 @@ def digest(fasta, enzyme, outdir, size, circular, plot, figdir, force):
 
 @cli.command("cutsite")
 @click.option("-F", "--forward", required=True, metavar="FILE", help="Forward reads FASTQ file.")
-@click.option("-R", "--reverse", required=True, metavar="FILE", help="Reverse reads FASTQ file.")
+@click.option(
+    "-R",
+    "--reverse",
+    metavar="FILE",
+    help="Reverse reads FASTQ file: optional with -m single, which cuts the reads of -F alone.",
+)
 @click.option(
     "-p",
     "--prefix",
     required=True,
     metavar="STR",
-    help="Output prefix (suffixed with _R1.fq.gz / _R2.fq.gz).",
+    help="Output prefix (suffixed with _R1.fq.gz / _R2.fq.gz, or .fq.gz with -m single).",
 )
 @click.option(
     "-e", "--enzyme", required=True, metavar="STR", help="Comma-separated restriction enzyme(s)."
@@ -434,8 +439,9 @@ def digest(fasta, enzyme, outdir, size, circular, plot, figdir, force):
     default="for_vs_rev",
     show_default=True,
     metavar="STR",
-    type=click.Choice(["for_vs_rev", "all", "pile"]),
-    help="Fragment pairing mode.",
+    type=click.Choice(hcc.MODES),
+    help="Fragment pairing mode: for_vs_rev, all or pile; single writes each "
+    "fragment once, as a single-end read, to one file.",
 )
 @click.option(
     "-s",
@@ -459,16 +465,23 @@ def cutsite(forward, reverse, prefix, enzyme, mode, seed_size, threads):
     """Preprocess FASTQ files by cutting reads at religation sites.
 
     Generates gzipped FASTQ files with reads cut at ligation junctions,
-    creating new fragment pairs for mapping.
+    creating new fragment pairs for mapping, or single-end reads (-m single).
     """
+    if reverse is None and mode != "single":
+        raise click.UsageError(
+            "Missing option '-R' / '--reverse': only -m single cuts the reads of -F alone."
+        )
     if dirname(prefix):
         os.makedirs(dirname(prefix), exist_ok=True)
     logger.info("Digestion of reads with enzyme: %s, mode: %s", enzyme, mode)
+    if mode == "single":
+        outputs = (prefix + ".fq.gz", None)
+    else:
+        outputs = (prefix + "_R1.fq.gz", prefix + "_R2.fq.gz")
     hcc.cut_ligation_sites(
         forward,
         reverse,
-        prefix + "_R1.fq.gz",
-        prefix + "_R2.fq.gz",
+        *outputs,
         enzyme=enzyme,
         mode=mode,
         seed_size=seed_size,

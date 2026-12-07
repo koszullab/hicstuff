@@ -6,6 +6,15 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+### Added
+
+- `hicstuff cutsite -m single` writes the pieces of the reads once each, as
+  single-end reads, to one file, `<prefix>.fq.gz`: those of R1, then those of
+  R2, as sequenced, each named after its read, followed by its mate and its
+  number in it (`<read>:10`, `<read>:11`, `<read>:20`). `-R` is optional with
+  it, to cut single-end reads. In the API, `cut_ligation_sites` takes
+  `mode="single"`, and then `fq_rev=None` and `digest_rev=None`.
+
 ### Changed
 
 - `hicstuff cutsite`, and `hicstuff pipeline --mapping cutsite`, cut the reads

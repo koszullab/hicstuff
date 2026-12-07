@@ -210,6 +210,59 @@ def test_cutsite(runner, synthetic_lib, tmp_path, mode, pairs_per_chimera):
     assert cut == set(truth.read_id[truth.chimeric])
 
 
+@pytest.mark.parametrize("paired", [True, False], ids=["paired", "R1-only"])
+def test_cutsite_single(runner, synthetic_lib, tmp_path, paired):
+    """-m single writes each piece once, as a single-end read, to one file: the
+    two pieces of each chimeric R1, and the other reads whole; -R is optional."""
+    prefix = tmp_path / "sub" / "cut"
+    r2 = ("-R", synthetic_lib.reads2) if paired else ()
+    invoke(
+        runner,
+        "cutsite",
+        "-F",
+        synthetic_lib.reads1,
+        *r2,
+        "-e",
+        "DpnII",
+        "-m",
+        "single",
+        "-p",
+        prefix,
+    )
+    assert [path.name for path in prefix.parent.iterdir()] == ["cut.fq.gz"]
+    with gzip.open(f"{prefix}.fq.gz", "rt") as handle:
+        lines = handle.read().splitlines()
+    names = pd.Series(lines[::4]).str.extract(r"^@(sim\d+):([12])(\d)$")
+    assert names.notna().all().all()
+    truth = synthetic_lib.truth
+    chimeric = set(truth.read_id[truth.chimeric])
+    assert set(names[0][names[2] == "1"]) == chimeric
+    assert names[1].value_counts().to_dict() == (
+        {"1": len(truth) + len(chimeric), "2": len(truth)}
+        if paired
+        else {"1": len(truth) + len(chimeric)}
+    )
+    # Each read lies on a strand of the genome, as sequenced, but the junk of
+    # unmapped pairs
+    chroms = list(synthetic_lib.chroms.values())
+    genome = "|".join(chroms + [syn.revcomp(chrom) for chrom in chroms])
+    junk = set(truth.read_id[truth.kind == "unmapped"])
+    assert all(
+        seq in genome
+        for (name, mate), seq in zip(names[[0, 1]].itertuples(index=False), lines[1::4])
+        if not (name in junk and mate == "1")
+    )
+
+
+def test_cutsite_needs_r2_but_with_single(runner, synthetic_lib, tmp_path):
+    result = invoke(
+        runner,
+        *("cutsite", "-F", synthetic_lib.reads1, "-e", "DpnII", "-p", tmp_path / "x"),
+        exit_code=2,
+    )
+    assert "Missing option '-R' / '--reverse': only -m single" in result.output
+
+
 def test_cutsite_rejects_unknown_mode(runner, synthetic_lib, tmp_path):
     invoke(
         runner,

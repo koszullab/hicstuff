@@ -296,11 +296,104 @@ def test_cutsite_pairs_pieces(mode, pairs, tmp_path):
     assert got == tuple(expected)
 
 
+@pytest.mark.parametrize("paired", [True, False], ids=["paired", "R1-only"])
+def test_cutsite_single(paired, tmp_path):
+    """Mode single writes each piece once, the pieces of R1 then those of R2, as
+    sequenced, named after their read, their mate and their number."""
+    reads_for = _fastq(("r1", CHIMERA_FOR), ("r2", "ACGTACGTACGTACGTACGTACGT"), ("r3", "ACGT"))
+    reads_rev = _fastq(("r1", CHIMERA_REV), ("r2", "GGGAAAGGGAAAGGGAAA"), ("r3", "ACGTACGTAC"))
+    paths = [tmp_path / "for.fq", tmp_path / "rev.fq"]
+    paths[0].write_text(reads_for)
+    paths[1].write_text(reads_rev)
+    out = tmp_path / "single.fq.gz"
+    hcc.cut_ligation_sites(
+        str(paths[0]), str(paths[1]) if paired else None, str(out), None, "DpnII", "single", 10
+    )
+    expected = [
+        ("r1:10", *PIECES["0"]),
+        ("r1:11", *PIECES["1"]),
+        ("r1:20", *PIECES["2"]),
+        ("r1:21", *PIECES["3"]),
+        ("r2:10", "ACGTACGTACGTACGTACGTACGT", QUALITY[:24]),
+        ("r2:20", "GGGAAAGGGAAAGGGAAA", QUALITY[:18]),
+        # r3's R1 is too short, its R2 is not
+        ("r3:20", "ACGTACGTAC", QUALITY[:10]),
+    ]
+    if not paired:
+        expected = [record for record in expected if record[0][3] == "1"]
+    with gzip.open(out, "rt") as handle:
+        assert handle.read() == "".join(f"@{n}\n{seq}\n+\n{qual}\n" for n, seq, qual in expected)
+
+
+def test_cutsite_single_stops_on_unsorted_reads(tmp_path):
+    reads = [tmp_path / "for.fq", tmp_path / "rev.fq"]
+    reads[0].write_text(_fastq(("r1", "ACGT"), ("r2", "ACGT")))
+    reads[1].write_text(_fastq(("r2", "ACGT"), ("r1", "ACGT")))
+    with pytest.raises(SystemExit):
+        hcc.cut_ligation_sites(
+            *map(str, reads), str(tmp_path / "out.fq.gz"), None, "DpnII", "single", 0
+        )
+
+
+@pytest.mark.parametrize("missing", ["fq_rev", "digest_rev"])
+def test_cutsite_pairs_need_r2(missing, tmp_path):
+    """The modes that pair the pieces need R2, and a file for it."""
+    paths = {"fq_rev": REV, "digest_rev": str(tmp_path / "rev.fq.gz"), missing: None}
+    with pytest.raises(ValueError, match="'all' pairs the pieces of read pairs: it needs R2"):
+        hcc.cut_ligation_sites(
+            FOR,
+            paths["fq_rev"],
+            str(tmp_path / "for.fq.gz"),
+            paths["digest_rev"],
+            "DpnII",
+            "all",
+            20,
+        )
+
+
+@pytest.mark.parametrize("paired", [True, False], ids=["paired", "R1-only"])
+def test_cutsite_single_logs(paired, tmp_path, caplog):
+    """The log counts the reads, or pairs, read and the reads written."""
+    with caplog.at_level("INFO", logger="hicstuff"):
+        hcc.cut_ligation_sites(
+            FOR, REV if paired else None, str(tmp_path / "out.fq.gz"), None, "DpnII", "single", 20
+        )
+    library = f"{FOR} - {REV}" if paired else FOR
+    assert f"Library used: {library}" in caplog.messages
+    before = "pairs" if paired else "reads"
+    assert f"Number of {before} before digestion: {len(_plain_fastq(FOR))}" in caplog.messages
+    assert any(
+        message.startswith("Number of reads after digestion: ") for message in caplog.messages
+    )
+
+
 def _plain_fastq(path):
     """(name, sequence, quality) of each read of a 4-line fastq file."""
     with gzip.open(path, "rt") as handle:
         lines = handle.read().splitlines()
     return [(lines[i][1:].split()[0], lines[i + 1], lines[i + 3]) for i in range(0, len(lines), 4)]
+
+
+@pytest.mark.parametrize("enzyme", ["DpnII", "DpnII,HinfI"])
+def test_cutsite_single_writes_what_cutsite_read_cuts(enzyme, tmp_path, monkeypatch):
+    """In mode single, the new reads are the pieces cutsite_read cuts each read
+    into, whichever batch of reads they are compressed with."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
+    out = tmp_path / "single.fq.gz"
+    hcc.cut_ligation_sites(FOR, REV, str(out), None, enzyme, "single", 20)
+    sites = hcd.gen_enzyme_religation_regex(enzyme)
+    expected = []
+    reads = list(zip(_plain_fastq(FOR), _plain_fastq(REV)))
+    for (name, *read_for), (_, *read_rev) in reads:
+        for mate, (seq, qual) in enumerate([read_for, read_rev], 1):
+            seqs, quals = hcc.cutsite_read(sites, seq, qual, 20)
+            expected += [
+                f"@{name}:{mate}{k}\n{s}\n+\n{q}\n" for k, (s, q) in enumerate(zip(seqs, quals))
+            ]
+    with gzip.open(out, "rt") as handle:
+        assert handle.read() == "".join(expected)
+    # Some reads were cut into several pieces
+    assert len(expected) > 2 * len(reads)
 
 
 @pytest.mark.parametrize("mode", ["for_vs_rev", "all", "pile"])

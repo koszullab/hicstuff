@@ -6,19 +6,21 @@ A read that spans a ligation junction holds two loci, and may align to
 neither. ``cut_ligation_sites`` cuts each read of a pair of FASTQ files at the
 ligation sites of the enzymes (``GATCGATC`` for DpnII: the site, filled in and
 ligated to itself), 4 bases after the start of each site, and pairs the pieces
-again, in one of three modes:
+again, or not, in one of four modes:
 
 1. "for_vs_rev": each piece of R1 with each piece of R2, the mode of
    ``hicstuff pipeline``.
 2. "all": every two pieces of the read pair.
 3. "pile": the pieces next to each other in the read pair.
+4. "single": none; each piece is written once, as a single-end read, to one
+   file. R2 is optional: single-end reads are cut alone.
 
 In modes "all" and "pile", a piece of R1 that a new pair holds as its R2, or a
 piece of R2 held as an R1, is reverse complemented, as the other mate would
 have read it: each new pair faces as a read pair does.
 
 The reads are read from FASTQ files of 4-line records, plain or gzipped, and
-the new pairs are written to two gzipped FASTQ files. isal decompresses each
+the new reads are written to gzipped FASTQ files. isal decompresses each
 file and compresses each new one in a thread of its own, at level 1, while
 the reads are cut; most pairs have no ligation site, and are copied whole.
 
@@ -41,8 +43,8 @@ from isal import igzip, igzip_threaded
 import hicstuff.digest as hcd
 from hicstuff.log import logger
 
-#: The modes of ``cut_ligation_sites``: the pieces it pairs.
-MODES = ("for_vs_rev", "all", "pile")
+#: The modes of ``cut_ligation_sites``: the pieces it pairs, or "single".
+MODES = ("for_vs_rev", "all", "pile", "single")
 
 #: Compression level of the new reads, of isal's 0 to 3: at level 1, isal
 #: compresses FASTQ at about 600 MB/s, and better than zlib at its level 1.
@@ -63,29 +65,34 @@ _COMPLEMENT_BYTES = bytes.maketrans(
 
 
 def cut_ligation_sites(fq_for, fq_rev, digest_for, digest_rev, enzyme, mode, seed_size, n_cpu=1):
-    """Cut the reads of a pair of FASTQ files at their ligation sites, and
-    write the pieces paired again.
+    """Cut the reads of FASTQ files at their ligation sites, and write the
+    pieces, paired again or as single-end reads.
 
     Each new pair keeps the name of its read pair, followed by ``:<i><j>``,
     the numbers of its two pieces, to tell apart the pairs made from one read
     pair. A read pair without a ligation site makes one new pair, of its two
-    reads whole.
+    reads whole. In mode "single", each piece is written once, to digest_for,
+    named after its read followed by ``:<mate><k>``, its mate, 1 or 2, and its
+    number in it: the pieces of R1, then those of R2, each as sequenced.
 
     Parameters
     ----------
     fq_for : str
         Path to the R1 FASTQ file, plain or gzipped, of 4-line records.
-    fq_rev : str
+    fq_rev : str or None
         Path to the R2 FASTQ file, its reads in the same order as those of
-        fq_for.
+        fq_for. In mode "single", None cuts the reads of fq_for alone.
     digest_for : str
-        Path to the gzipped FASTQ file of the new pairs' R1 to write.
-    digest_rev : str
-        Path to the gzipped FASTQ file of the new pairs' R2 to write.
+        Path to the gzipped FASTQ file of the new pairs' R1 to write, or in
+        mode "single" of all the pieces.
+    digest_rev : str or None
+        Path to the gzipped FASTQ file of the new pairs' R2 to write; unused
+        in mode "single".
     enzyme : str
         The restriction enzymes, separated by commas: HpaII,MluCI.
     mode : str
-        The pieces paired: "for_vs_rev", "all" or "pile" (see ``MODES``).
+        The pieces paired: "for_vs_rev", "all" or "pile", or "single" (see
+        ``MODES``).
     seed_size : int
         A read is cut at a site only when the piece before the site is longer
         than this: the seed size of the aligner, which aligns no shorter read.
@@ -97,23 +104,30 @@ def cut_ligation_sites(fq_for, fq_rev, digest_for, digest_rev, enzyme, mode, see
     Raises
     ------
     ValueError
-        If mode is not one of ``MODES``, or a file is not a FASTQ file of
-        4-line records.
+        If mode is not one of ``MODES``, a mode that pairs the pieces lacks
+        fq_rev or digest_rev, or a file is not a FASTQ file of 4-line records.
     """
     if mode not in MODES:
         raise ValueError(f"Unknown mode {mode!r}: one of {', '.join(MODES)}.")
+    single = mode == "single"
+    if not single and (fq_rev is None or digest_rev is None):
+        raise ValueError(f"Mode {mode!r} pairs the pieces of read pairs: it needs R2.")
     sites = _bytes_pattern(hcd.gen_enzyme_religation_regex(enzyme))
+    paths = [path for path in (fq_for, fq_rev) if path is not None]
     with contextlib.ExitStack() as stack:
-        reads_for = _fastq_records(stack.enter_context(_open_fastq(fq_for)), fq_for)
-        reads_rev = _fastq_records(stack.enter_context(_open_fastq(fq_rev)), fq_rev)
-        out_for = stack.enter_context(_GzipWriter(digest_for))
-        out_rev = stack.enter_context(_GzipWriter(digest_rev))
-        n_pairs, n_new = _cut_pairs(reads_for, reads_rev, sites, mode, seed_size, out_for, out_rev)
+        reads = [_fastq_records(stack.enter_context(_open_fastq(path)), path) for path in paths]
+        if single:
+            out = stack.enter_context(_GzipWriter(digest_for))
+            n_reads, n_new = _cut_single(reads, sites, seed_size, out)
+        else:
+            out_for = stack.enter_context(_GzipWriter(digest_for))
+            out_rev = stack.enter_context(_GzipWriter(digest_rev))
+            n_reads, n_new = _cut_pairs(*reads, sites, mode, seed_size, out_for, out_rev)
 
     # Return information on the different pairs created
-    logger.info(f"Library used: {fq_for} - {fq_rev}")
-    logger.info(f"Number of pairs before digestion: {n_pairs}")
-    logger.info(f"Number of pairs after digestion: {n_new}")
+    logger.info(f"Library used: {' - '.join(paths)}")
+    logger.info(f"Number of {'pairs' if fq_rev else 'reads'} before digestion: {n_reads}")
+    logger.info(f"Number of {'reads' if single else 'pairs'} after digestion: {n_new}")
 
 
 def _bytes_pattern(pattern):
@@ -182,6 +196,56 @@ def _cut_pairs(reads_for, reads_rev, sites, mode, seed_size, out_for, out_rev):
     out_for.write(b"".join(new_for))
     out_rev.write(b"".join(new_rev))
     return n_pairs, n_new
+
+
+def _cut_single(reads, sites, seed_size, out):
+    """Cut the reads at their ligation sites, and write each piece once, as a
+    single-end read named ``<name>:<mate><k>``: the pieces of R1, then those
+    of R2, each as sequenced.
+
+    Parameters
+    ----------
+    reads : list of iterable of tuple of bytes
+        The name, sequence and quality of each read of R1, and of R2 if the
+        reads are paired.
+    sites : re.Pattern
+        The ligation sites, as bytes.
+    seed_size : int
+        As cut_ligation_sites's.
+    out : _GzipWriter
+        Where to write the new reads.
+
+    Returns
+    -------
+    tuple of int
+        The number of reads, or read pairs, read, and of new reads written.
+    """
+    search, finditer = sites.search, sites.finditer
+    min_len = seed_size - 4
+    new = []
+    add = new.append
+    n_reads = n_new = 0
+    for n_reads, mates in enumerate(zip(*reads), 1):
+        name = mates[0][0]
+        if len(mates) > 1 and mates[1][0] != name:
+            _unsorted(name, mates[1][0])
+        for mate, (_, seq, qual) in enumerate(mates, 1):
+            site = search(seq)
+            if site is None:
+                # Most reads
+                if len(seq) > min_len:
+                    add(b"@%b:%d0\n%b\n+\n%b\n" % (name, mate, seq, qual))
+                    n_new += 1
+                continue
+            seqs, quals = _cut(seq, qual, site, finditer, seed_size)
+            for k in range(len(seqs)):
+                add(b"@%b:%d%d\n%b\n+\n%b\n" % (name, mate, k, seqs[k], quals[k]))
+            n_new += len(seqs)
+        if n_reads % _BATCH == 0:
+            out.write(b"".join(new))
+            new.clear()
+    out.write(b"".join(new))
+    return n_reads, n_new
 
 
 def _unsorted(name_for, name_rev):
