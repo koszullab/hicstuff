@@ -255,6 +255,47 @@ def test_cutsite_for_vs_rev(tmp_path):
     )
 
 
+#: A read pair cut in two pieces each, and its pieces.
+CHIMERA_FOR, CHIMERA_REV = "ACCAACCAACGATCGATCGGTTGGTTGG", "TTTCCCTTTCGATCGATCAAGGAAGGAAG"
+PIECES = {
+    "0": ("ACCAACCAACGATC", QUALITY[:14]),
+    "1": ("GATCGGTTGGTTGG", QUALITY[14:28]),
+    "2": ("TTTCCCTTTCGATC", QUALITY[:14]),
+    "3": ("GATCAAGGAAGGAAG", QUALITY[14:29]),
+    # Pieces 1 and 2, as the other mate would have read them
+    "1'": ("CCAACCAACCGATC", QUALITY[14:28][::-1]),
+    "2'": ("GATCGAAAGGGAAA", QUALITY[:14][::-1]),
+}
+
+
+@pytest.mark.parametrize(
+    "mode, pairs",
+    [
+        ("for_vs_rev", ["0 2", "0 3", "1 2", "1 3"]),
+        ("all", ["0 1'", "0 2", "0 3", "1 2", "1 3", "2' 3"]),
+        ("pile", ["0 1'", "1 2", "2' 3"]),
+    ],
+)
+def test_cutsite_pairs_pieces(mode, pairs, tmp_path):
+    """The pieces paired in each mode; in modes all and pile, a piece of R1 in
+    R2's place, or of R2 in R1's, is reverse complemented, its qualities
+    reversed."""
+    got = _cut_reads(
+        tmp_path, _fastq(("r1", CHIMERA_FOR)), _fastq(("r1", CHIMERA_REV)), "DpnII", mode, 4
+    )
+    expected = ["", ""]
+    for pair in pairs:
+        pieces = pair.split()
+        # Numbered among the pieces of R1, and of R2, or of the read pair
+        numbers = [int(piece[0]) for piece in pieces]
+        if mode == "for_vs_rev":
+            numbers[1] -= 2
+        for side, piece in enumerate(pieces):
+            seq, qual = PIECES[piece]
+            expected[side] += f"@r1:{numbers[0]}{numbers[1]}\n{seq}\n+\n{qual}\n"
+    assert got == tuple(expected)
+
+
 def _plain_fastq(path):
     """(name, sequence, quality) of each read of a 4-line fastq file."""
     with gzip.open(path, "rt") as handle:

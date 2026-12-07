@@ -184,12 +184,23 @@ def test_cutsite(runner, synthetic_lib, tmp_path, mode, pairs_per_chimera):
         *("cutsite", "-F", synthetic_lib.reads1, "-R", synthetic_lib.reads2),
         *("-e", "DpnII", "-m", mode, "-p", prefix, "-t", "2"),
     )
-    reads = {}
+    reads, seqs = {}, {}
     for mate in ("R1", "R2"):
         with gzip.open(f"{prefix}_{mate}.fq.gz", "rt") as handle:
-            reads[mate] = handle.read().splitlines()[::4]
+            lines = handle.read().splitlines()
+        reads[mate], seqs[mate] = lines[::4], lines[1::4]
     assert reads["R1"] == reads["R2"]
     truth = synthetic_lib.truth
+    # Each read lies on a strand of the genome, but the junk of unmapped pairs
+    chroms = list(synthetic_lib.chroms.values())
+    genome = "|".join(chroms + [syn.revcomp(chrom) for chrom in chroms])
+    junk = {
+        f"@{name}:{number}"
+        for name in truth.read_id[truth.kind == "unmapped"]
+        for number in ("00", "01")
+    }
+    for mate in ("R1", "R2"):
+        assert all(seq in genome for read, seq in zip(reads[mate], seqs[mate]) if read not in junk)
     n_chimeric = int(truth.chimeric.sum())
     assert len(reads["R1"]) == len(truth) + (pairs_per_chimera - 1) * n_chimeric
     names = pd.Series(reads["R1"]).str.extract(r"^@(sim\d+):(\d+)$")

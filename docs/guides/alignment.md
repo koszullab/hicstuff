@@ -149,6 +149,10 @@ hicstuff cutsite --forward R1.fq.gz --reverse R2.fq.gz --prefix cut/sample \
 | `all` | Every two pieces, whichever mate they come from |
 | `pile` | The pieces next to each other in the read pair |
 
+In modes `all` and `pile`, a new pair can hold two pieces of the same mate: the
+one in the other mate's place is reverse complemented, as that mate would
+have read it, so that the new pair faces as a read pair does.
+
 The two files must list the reads in the same order. Each new pair keeps the
 name of its read pair, with a number appended to tell them apart (`:00`,
 `:01`, …). `--seed-size` (`-s`, 20) is the length a piece must exceed: a read

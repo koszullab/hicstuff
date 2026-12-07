@@ -13,6 +13,10 @@ again, in one of three modes:
 2. "all": every two pieces of the read pair.
 3. "pile": the pieces next to each other in the read pair.
 
+In modes "all" and "pile", a piece of R1 that a new pair holds as its R2, or a
+piece of R2 held as an R1, is reverse complemented, as the other mate would
+have read it: each new pair faces as a read pair does.
+
 The reads are read from FASTQ files of 4-line records, plain or gzipped, and
 the new pairs are written to two gzipped FASTQ files. isal decompresses each
 file and compresses each new one in a thread of its own, at level 1, while
@@ -50,6 +54,12 @@ _BATCH = 20_000
 _READ_SIZE = 4 << 20
 #: The first byte of a line, as an int.
 _first_byte = operator.itemgetter(0)
+#: The complement of each base, IUPAC's ambiguous ones and lowercase included.
+_BASES, _COMPLEMENTS = "ACGTNRYKMSWBDHV", "TGCANYRMKSWVHDB"
+_COMPLEMENT = str.maketrans(_BASES + _BASES.lower(), _COMPLEMENTS + _COMPLEMENTS.lower())
+_COMPLEMENT_BYTES = bytes.maketrans(
+    (_BASES + _BASES.lower()).encode(), (_COMPLEMENTS + _COMPLEMENTS.lower()).encode()
+)
 
 
 def cut_ligation_sites(fq_for, fq_rev, digest_for, digest_rev, enzyme, mode, seed_size, n_cpu=1):
@@ -264,7 +274,9 @@ def write_pair(
         List of reverse qualities of the fastq read.
     mode : str
         Mode to use to make the digestion. Three values possible: "all",
-        "for_vs_rev", "pile".
+        "for_vs_rev", "pile". In modes "all" and "pile", a piece of the
+        forward read written as a reverse read, or of the reverse read written
+        as a forward read, is reverse complemented.
     final_number_of_pairs : int
         Count of pairs after cutting.
 
@@ -301,7 +313,7 @@ def _add_pairs(name, seqs_for, quals_for, seqs_rev, quals_rev, mode, add_for, ad
 
     In modes "all" and "pile", the pieces are numbered from the first of R1 to
     the last of R2, and a piece of R2 that is a new R1, or a piece of R1 that
-    is a new R2, is turned around.
+    is a new R2, is reverse complemented.
 
     Returns
     -------
@@ -317,15 +329,13 @@ def _add_pairs(name, seqs_for, quals_for, seqs_rev, quals_rev, mode, add_for, ad
         return len(seqs_for) * len(seqs_rev)
     n_for = len(seqs_for)
     seqs, quals = seqs_for + seqs_rev, quals_for + quals_rev
+    complement = _COMPLEMENT_BYTES if isinstance(name, bytes) else _COMPLEMENT
+    # The pieces as read, and as the other mate would read them
+    read = list(zip(seqs, quals))
+    turned = [(seq.translate(complement)[::-1], qual[::-1]) for seq, qual in read]
     # The pieces as new R1s, and as new R2s
-    as_for = [
-        (seq, qual) if k < n_for else (seq[::-1], qual[::-1])
-        for k, (seq, qual) in enumerate(zip(seqs, quals))
-    ]
-    as_rev = [
-        (seq[::-1], qual[::-1]) if k < n_for else (seq, qual)
-        for k, (seq, qual) in enumerate(zip(seqs, quals))
-    ]
+    as_for = read[:n_for] + turned[n_for:]
+    as_rev = turned[:n_for] + read[n_for:]
     if mode == "all":
         numbers = [(i, j) for i in range(len(seqs)) for j in range(i + 1, len(seqs))]
     elif mode == "pile":

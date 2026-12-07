@@ -20,6 +20,14 @@ follow [semantic versioning](https://semver.org).
   bases than qualities. `cut_ligation_sites` refuses an unknown mode with a
   `ValueError`; it wrote no reads.
 
+### Fixed
+
+- `hicstuff cutsite -m all` and `-m pile`, and `write_pair`, reverse
+  complement a piece of R1 that a new pair holds as its R2, or a piece of R2
+  held as its R1, as the other mate would have read it. They reversed its bases
+  without complementing them: it matched neither strand of the genome, and did
+  not align.
+
 ## [4.1.0] - 2026-12-01
 
 ### Breaking changes
