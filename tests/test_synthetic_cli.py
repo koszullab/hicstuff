@@ -279,7 +279,7 @@ def test_cutsite_needs_r2_but_with_single(runner, synthetic_lib, tmp_path):
         *("cutsite", "-F", synthetic_lib.reads1, "-e", "DpnII", "-p", tmp_path / "x"),
         exit_code=2,
     )
-    assert "Missing option '-R' / '--reverse': only -m single" in result.output
+    assert "Missing option '-R' / '--reverse': only -m single" in text(result)
 
 
 def test_cutsite_rejects_unknown_mode(runner, synthetic_lib, tmp_path):
