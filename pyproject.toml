@@ -57,6 +57,9 @@ dependencies = [
     # pybwa 2.3.2 fails to import with pysam 0.23.0 and 0.23.1, which lack
     # _AlignedSegment_Cache.
     "pysam>=0.23.2",
+    # hicstuff cutsite decompresses each FASTQ file in a thread of its own with
+    # igzip_threaded, which came in 1.4.0; 1.4.0 to 1.5.0 are yanked.
+    "isal>=1.5.1",
     # The report of a run (hicstuff report): its page, and its MultiQC file
     # (CONVENTIONS.md § 12).
     "jinja2>=3.1",

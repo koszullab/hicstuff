@@ -6,6 +6,20 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+### Changed
+
+- `hicstuff cutsite`, and `hicstuff pipeline --mapping cutsite`, cut the reads
+  about 60 times faster, and write the same reads: 1M read pairs in about 6 s,
+  rather than 6 min. isal, a new dependency with wheels for every platform,
+  decompresses each FASTQ file, and compresses each new one, in a thread of its
+  own; the new files are compressed at level 1 rather than 9, and are about
+  20 % larger. `-t` (`n_cpu`) no longer changes anything.
+- `hicstuff cutsite` reads FASTQ files of 4-line records, as sequencers write
+  them: a file whose reads span more lines (wrapped FASTQ) is refused, with an
+  error that names the line, as are a truncated file and a read with more
+  bases than qualities. `cut_ligation_sites` refuses an unknown mode with a
+  `ValueError`; it wrote no reads.
+
 ## [4.1.0] - 2026-12-01
 
 ### Breaking changes

@@ -453,7 +453,7 @@ def digest(fasta, enzyme, outdir, size, circular, plot, figdir, force):
     show_default=True,
     type=int,
     metavar="INT",
-    help="Number of parallel threads.",
+    help="Unused: each file is read, or written, by a thread of its own.",
 )
 def cutsite(forward, reverse, prefix, enzyme, mode, seed_size, threads):
     """Preprocess FASTQ files by cutting reads at religation sites.

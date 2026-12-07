@@ -196,10 +196,10 @@ hicstuff cutsite [OPTIONS]
 | `-e, --enzyme` | *required* | Restriction enzyme, or several separated by commas. |
 | `-m, --mode` | `for_vs_rev` | The pieces paired: each of R1 with each of R2 (`for_vs_rev`), every two (`all`), or those next to each other (`pile`). |
 | `-s, --seed-size` | `20` | A read is cut at a site only when the piece before it is longer than this; a shorter last piece is dropped. |
-| `-t, --threads` | `1` | Threads. |
+| `-t, --threads` | `1` | Unused: each file is read, or written, by a thread of its own. |
 
 ```bash
-hicstuff cutsite -F R1.fq.gz -R R2.fq.gz -p cut/sample -e DpnII -t 8
+hicstuff cutsite -F R1.fq.gz -R R2.fq.gz -p cut/sample -e DpnII
 ```
 
 ## Matrix operations

@@ -138,7 +138,7 @@ enzymes, and writes the new pairs to `<prefix>_R1.fq.gz` and
 
 ```bash
 hicstuff cutsite --forward R1.fq.gz --reverse R2.fq.gz --prefix cut/sample \
-    --enzyme DpnII,HinfI --threads 8
+    --enzyme DpnII,HinfI
 ```
 
 `--mode` (`-m`) chooses which pieces are paired:
@@ -154,3 +154,8 @@ name of its read pair, with a number appended to tell them apart (`:00`,
 `:01`, …). `--seed-size` (`-s`, 20) is the length a piece must exceed: a read
 is only cut where the piece before the site is longer, and a shorter last piece
 is dropped.
+
+The FASTQ files, plain or gzipped, must hold reads of 4 lines, as sequencers
+write them. Each file is read, and each new one written, by a thread of its
+own, and the new files are compressed at level 1: 1M read pairs take a few
+seconds, whatever `--threads`.

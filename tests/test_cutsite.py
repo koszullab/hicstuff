@@ -1,11 +1,11 @@
-"""Cutting reads at ligation sites: reading the reads, the writer thread and
-its errors."""
+"""Cutting reads at ligation sites: reading the reads, the threads that compress
+the new ones and their errors, and the pairs written."""
 
 import gzip
-import importlib
 import subprocess as sp
 import sys
 import threading
+import time
 
 import pysam
 import pytest
@@ -47,7 +47,8 @@ def test_cutsite_needs_no_main_guard(tmp_path):
 
 
 def test_cutsite_raises_writer_error(tmp_path):
-    """A writer failure is raised, rather than leaving the run blocked."""
+    """A file that cannot be written stops the run, and the threads reading the
+    reads with it."""
     missing = tmp_path / "missing" / "dir"
     threads = threading.active_count()
     with pytest.raises(FileNotFoundError):
@@ -88,8 +89,50 @@ def test_cutsite_stops_writer_on_unsorted_reads(tmp_path):
     assert threading.active_count() == threads
 
 
-#: Reads with an Illumina comment, a tab, a mate suffix, no bases, and
-#: lowercase bases, with the (name, sequence, quality) expected of each.
+def test_cutsite_refuses_unknown_mode(tmp_path):
+    with pytest.raises(ValueError, match="Unknown mode 'shuffle'"):
+        hcc.cut_ligation_sites(
+            FOR, REV, str(tmp_path / "f.fq.gz"), str(tmp_path / "r.fq.gz"), "DpnII", "shuffle", 20
+        )
+
+
+class _FullDisk:
+    """A gzipped file that cannot be written, nor closed."""
+
+    def write(self, data):
+        raise OSError(28, "No space left on device")
+
+    def close(self):
+        raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize("raised_by", ["write", "exit"])
+def test_gzip_writer_raises_errors_of_its_thread(raised_by, tmp_path, monkeypatch):
+    """An error of the thread that compresses is raised by the next write, or on
+    exit, and the thread ends."""
+    monkeypatch.setattr(hcc.igzip, "open", lambda *args, **kwargs: _FullDisk())
+    threads = threading.active_count()
+    with pytest.raises(OSError, match="No space left"), hcc._GzipWriter("full.fq.gz") as writer:
+        writer.write(b"@r1\nACGT\n+\nIIII\n")
+        if raised_by == "write":
+            while writer._error is None:
+                time.sleep(0.001)
+            writer.write(b"@r2\nACGT\n+\nIIII\n")
+    assert threading.active_count() == threads
+
+
+def test_cutsite_raises_errors_of_compression(tmp_path, monkeypatch):
+    monkeypatch.setattr(hcc.igzip, "open", lambda *args, **kwargs: _FullDisk())
+    monkeypatch.setattr(hcc, "_BATCH", 10)
+    threads = threading.active_count()
+    with pytest.raises(OSError, match="No space left"):
+        hcc.cut_ligation_sites(FOR, REV, "for.fq.gz", "rev.fq.gz", "DpnII", "for_vs_rev", 20)
+    assert threading.active_count() == threads
+
+
+#: Reads with an Illumina comment, a tab, a mate suffix, no bases, lowercase
+#: bases, and a + line that repeats the name, with the (name, sequence,
+#: quality) expected of each.
 ODD_READS = (
     "@r1 1:N:0:ATCACG\nACGTAC\n+\nIIIIII\n"
     "@r2\tBC:Z:AAA\nGGCC\n+r2\nJJJJ\n"
@@ -98,17 +141,24 @@ ODD_READS = (
     "@r5\nacgtn\n+\nIIIII\n"
 )
 ODD_RECORDS = [
-    ("r1", "ACGTAC", "IIIIII"),
-    ("r2", "GGCC", "JJJJ"),
-    ("r3/1", "AC", "@I"),
-    ("r4", "", ""),
-    ("r5", "acgtn", "IIIII"),
+    (b"r1", b"ACGTAC", b"IIIIII"),
+    (b"r2", b"GGCC", b"JJJJ"),
+    (b"r3/1", b"AC", b"@I"),
+    (b"r4", b"", b""),
+    (b"r5", b"acgtn", b"IIIII"),
 ]
+
+
+def _records(path):
+    """The (name, sequence, quality) of each read of a FASTQ file."""
+    with hcc._open_fastq(str(path)) as handle:
+        return list(hcc._fastq_records(handle, str(path)))
 
 
 @pytest.mark.parametrize("compression", ["plain", "gzip", "bgzf"])
 def test_read_fastq(compression, tmp_path):
-    """Reads are read by pysam, and an empty read has an empty quality."""
+    """Reads are read from FASTQ files, gzipped or not, and an empty read has an
+    empty quality."""
     path = tmp_path / "reads.fq"
     if compression == "plain":
         path.write_text(ODD_READS)
@@ -117,19 +167,92 @@ def test_read_fastq(compression, tmp_path):
     else:
         with pysam.BGZFile(str(path), "wb") as handle:
             handle.write(ODD_READS.encode())
-    assert list(hcc._read_fastq(str(path))) == ODD_RECORDS
+    assert _records(path) == ODD_RECORDS
 
 
 @pytest.mark.parametrize(
     "text",
-    [">r1\nACGT\n>r2\nGG\n", "@r1\nACGT\n+\nIIII\n@r2\nAC\n"],
-    ids=["fasta", "truncated"],
+    [
+        ODD_READS.replace("\n", "\r\n"),
+        ODD_READS.rstrip("\n"),
+        ODD_READS + "\n",
+        ODD_READS + "\n \n\n\n\n\n",
+        ODD_READS + "@r6\n\n+\n",
+    ],
+    ids=["crlf", "no-last-newline", "blank-line", "blank-lines", "last-read-empty"],
 )
-def test_read_fastq_refuses_reads_without_quality(text, tmp_path):
+@pytest.mark.parametrize("read_size", [1, 2, 3, 7, 64, 1 << 22])
+def test_read_fastq_in_blocks(text, read_size, tmp_path, monkeypatch):
+    """Reads are read whole wherever the blocks read end, from files with
+    Windows newlines, no newline at their end, or blank lines after their last
+    read."""
+    monkeypatch.setattr(hcc, "_READ_SIZE", read_size)
+    path = tmp_path / "reads.fq"
+    path.write_bytes(text.encode())
+    expected = ODD_RECORDS + ([(b"r6", b"", b"")] if "@r6" in text else [])
+    assert _records(path) == expected
+
+
+@pytest.mark.parametrize(
+    "text, error",
+    [
+        (">r1\nACGT\n>r2\nGG\n", "is not a FASTQ file: line 1 does not start a read with @"),
+        (
+            "@r1\nACGT\n+\nIIII\n@r2\nAC\n",
+            "is truncated: its last read, r2, line 5, has 2 of its 4",
+        ),
+        ("@r1\nACGT\nAC\n+\nIIII\nII\n", "line 3, of read r1, is not a \\+ line"),
+        ("@r1\nACGT\n+\nIIII\n@r2 2\nAC\n+\nI\n", "read r2, line 5, has 2 bases but 1 qualities"),
+        ("@r1\nACGT\n+\nIIII\n\n@r2\nAC\n+\nII\n", "line 5 does not start a read with @"),
+        ("@r1\nACGT\n+\nIIII\n\n\n\n\n@r2\nAC\n+\nII\n", "line 5 does not start a read with @"),
+    ],
+    ids=["fasta", "truncated", "wrapped", "lengths", "blank-line", "blank-lines"],
+)
+@pytest.mark.parametrize("read_size", [3, 1 << 22])
+def test_read_fastq_refuses_other_files(text, error, read_size, tmp_path, monkeypatch):
+    """A file that is not FASTQ of 4-line records is refused, its line named."""
+    monkeypatch.setattr(hcc, "_READ_SIZE", read_size)
     path = tmp_path / "reads.fq"
     path.write_text(text)
-    with pytest.raises(ValueError, match="is not a fastq file: read r[12] has no quality"):
-        list(hcc._read_fastq(str(path)))
+    with pytest.raises(ValueError, match=error):
+        _records(path)
+
+
+def _cut_reads(tmp_path, reads_for, reads_rev, enzyme, mode, seed_size=20):
+    """The new pairs of cut_ligation_sites: the text of their R1, and of their
+    R2."""
+    paths = []
+    for name, reads in (("for", reads_for), ("rev", reads_rev)):
+        paths.append(tmp_path / f"{name}.fq")
+        paths[-1].write_text(reads)
+    out_for, out_rev = tmp_path / "for.fq.gz", tmp_path / "rev.fq.gz"
+    hcc.cut_ligation_sites(*map(str, paths + [out_for, out_rev]), enzyme, mode, seed_size)
+    with gzip.open(out_for, "rt") as f_for, gzip.open(out_rev, "rt") as f_rev:
+        return f_for.read(), f_rev.read()
+
+
+#: Qualities, a different one at each base.
+QUALITY = "".join(map(chr, range(ord("!"), ord("~"))))
+
+
+def _fastq(*records):
+    """FASTQ text of (name, sequence) records, the qualities QUALITY's."""
+    return "".join(f"@{name}\n{seq}\n+\n{QUALITY[: len(seq)]}\n" for name, seq in records)
+
+
+def test_cutsite_for_vs_rev(tmp_path):
+    """Each piece of R1 is paired with each piece of R2, named after them."""
+    reads_for = _fastq(("r1", "ACCAACCAACGATCGATCGGTTGGTTGG"), ("r2", "ACGTACGTACGTACGTACGTACGT"))
+    reads_rev = _fastq(("r1", "TTTCCCTTTCCCTTTCCC"), ("r2", "GGGAAAGGGAAAGGGAAA"))
+    got = _cut_reads(tmp_path, reads_for, reads_rev, "DpnII", "for_vs_rev", seed_size=4)
+    assert got == (
+        f"@r1:00\nACCAACCAACGATC\n+\n{QUALITY[:14]}\n"
+        f"@r1:10\nGATCGGTTGGTTGG\n+\n{QUALITY[14:28]}\n"
+        f"@r2:00\nACGTACGTACGTACGTACGTACGT\n+\n{QUALITY[:24]}\n",
+        f"@r1:00\nTTTCCCTTTCCCTTTCCC\n+\n{QUALITY[:18]}\n"
+        f"@r1:10\nTTTCCCTTTCCCTTTCCC\n+\n{QUALITY[:18]}\n"
+        f"@r2:00\nGGGAAAGGGAAAGGGAAA\n+\n{QUALITY[:18]}\n",
+    )
 
 
 def _plain_fastq(path):
@@ -140,15 +263,15 @@ def _plain_fastq(path):
 
 
 @pytest.mark.parametrize("mode", ["for_vs_rev", "all", "pile"])
-def test_cutsite_without_pyfastx(mode, tmp_path, monkeypatch):
-    """Reads are read with pysam, not pyfastx, and cut into the pairs that the
-    reads of a plain 4-line parser are cut into."""
-    monkeypatch.setitem(sys.modules, "pyfastx", None)
-    importlib.reload(hcc)
+@pytest.mark.parametrize("enzyme", ["DpnII", "DpnII,HinfI"])
+def test_cutsite_writes_what_write_pair_writes(mode, enzyme, tmp_path, monkeypatch):
+    """The new pairs are those cutsite_read and write_pair make of each read
+    pair, whichever batch of pairs they are compressed with."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
     out_for, out_rev = tmp_path / "for.fq.gz", tmp_path / "rev.fq.gz"
-    hcc.cut_ligation_sites(FOR, REV, str(out_for), str(out_rev), "DpnII", mode, 20, 2)
+    hcc.cut_ligation_sites(FOR, REV, str(out_for), str(out_rev), enzyme, mode, 20)
 
-    sites = hcd.gen_enzyme_religation_regex("DpnII")
+    sites = hcd.gen_enzyme_religation_regex(enzyme)
     reads = list(zip(_plain_fastq(FOR), _plain_fastq(REV)))
     expected_for, expected_rev, n_pairs = "", "", 0
     for (name, seq_for, qual_for), (_, seq_rev, qual_rev) in reads:
@@ -161,3 +284,20 @@ def test_cutsite_without_pyfastx(mode, tmp_path, monkeypatch):
         assert (f_for.read(), f_rev.read()) == (expected_for, expected_rev)
     # Some reads were cut into several pairs
     assert n_pairs > len(reads)
+
+
+def test_cutsite_read():
+    """A read is cut 4 bases into each site, where the piece before the site is
+    longer than the seed size; a shorter last piece is dropped."""
+    sites = hcd.gen_enzyme_religation_regex("DpnII")
+    seq = "AAAAAGATCGATC" + "C" * 25 + "GATCGATC" + "TTT"
+    assert hcc.cutsite_read(sites, seq, seq.lower()) == (
+        ["AAAAAGATC", "GATC" + "C" * 25 + "GATC", "GATCTTT"],
+        ["aaaaagatc", "gatc" + "c" * 25 + "gatc", "gatcttt"],
+    )
+    assert hcc.cutsite_read(sites, seq, seq.lower(), seed_size=11) == (
+        ["AAAAAGATCGATC" + "C" * 25 + "GATC"],
+        ["aaaaagatcgatc" + "c" * 25 + "gatc"],
+    )
+    assert hcc.cutsite_read(sites, "ACGT", "IIII", seed_size=10) == ([], [])
+    assert hcc.write_pair("", "", "r", ["A"], ["I"], ["C"], ["J"], "shuffle", 0) == ("", "", 0)
