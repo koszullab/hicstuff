@@ -13,21 +13,18 @@ follow [semantic versioning](https://semver.org).
   R2, as sequenced, each named after its read, followed by its mate and its
   number in it (`<read>:10`, `<read>:11`, `<read>:20`). `-R` is optional with
   it, to cut single-end reads. In the API, `cut_ligation_sites` takes
-  `mode="single"`, and then `fq_rev=None` and `digest_rev=None`.
+  `mode="single"`, and then `fq_rev=None` and `digest_rev=None`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 
 ### Changed
 
-- `hicstuff cutsite`, and `hicstuff pipeline --mapping cutsite`, cut the reads
-  about 60 times faster, and write the same reads: 1M read pairs in about 6 s,
-  rather than 6 min. isal, a new dependency with wheels for every platform,
-  decompresses each FASTQ file, and compresses each new one, in a thread of its
-  own; the new files are compressed at level 1 rather than 9, and are about
-  20 % larger. `-t` (`n_cpu`) no longer changes anything.
+- `hicstuff cutsite` compresses its new files at level 1 rather than 9: they
+  are about 20 % larger. It needs isal, a new dependency with wheels for every
+  platform. `-t` (`n_cpu`) no longer changes anything. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 - `hicstuff cutsite` reads FASTQ files of 4-line records, as sequencers write
   them: a file whose reads span more lines (wrapped FASTQ) is refused, with an
   error that names the line, as are a truncated file and a read with more
   bases than qualities. `cut_ligation_sites` refuses an unknown mode with a
-  `ValueError`; it wrote no reads.
+  `ValueError`; it wrote no reads. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 
 ### Fixed
 
@@ -35,7 +32,14 @@ follow [semantic versioning](https://semver.org).
   complement a piece of R1 that a new pair holds as its R2, or a piece of R2
   held as its R1, as the other mate would have read it. They reversed its bases
   without complementing them: it matched neither strand of the genome, and did
-  not align.
+  not align. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+
+### Performance
+
+- `hicstuff cutsite`, and `hicstuff pipeline --mapping cutsite`, cut the reads
+  about 60 times faster, and write the same reads: 1M read pairs in about 6 s,
+  rather than 6 min. isal decompresses each FASTQ file, and compresses each new
+  one, in a thread of its own. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 
 ## [4.1.0] - 2026-12-01
 
