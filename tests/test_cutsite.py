@@ -314,6 +314,17 @@ def _fastq(*records):
     return "".join(f"@{name}\n{seq}\n+\n{QUALITY[: len(seq)]}\n" for name, seq in records)
 
 
+def test_religation_regex_takes_iupac_codes():
+    """The junctions of a site with IUPAC codes other than N match their
+    bases: StyI's (C^CWWGG), whose W is A or T."""
+    regex = hcd.gen_enzyme_religation_regex("StyI")
+    assert regex.search("TTCCATGCTAGGTT") is not None
+    assert regex.search("TTCCGTGCTAGGTT") is None
+    assert all(code not in regex.pattern for code in "WSRYKMBDHV")
+    assert re.fullmatch(hcd._iupac_regex("GANTCW"), "GACTCA")
+    assert not re.fullmatch(hcd._iupac_regex("GANTCW"), "GACTCG")
+
+
 def test_cutsite_for_vs_rev(tmp_path):
     """Each piece of R1 is paired with each piece of R2, named after them."""
     reads_for = _fastq(("r1", "ACCAACCAACGATCGATCGGTTGGTTGG"), ("r2", "ACGTACGTACGTACGTACGTACGT"))

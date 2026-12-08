@@ -35,6 +35,10 @@ follow [semantic versioning](https://semver.org).
 
 ### Fixed
 
+- `hicstuff cutsite`, and `hicstuff pipeline --mapping cutsite`, find the
+  ligation junctions of an enzyme whose site holds an IUPAC code other than N,
+  such as StyI's `CCWWGG`: they searched the code as a letter, and found none.
+  ([#148](https://github.com/koszullab/hicstuff/pull/148))
 - `hicstuff cutsite -m all` and `-m pile`, and `write_pair`, reverse
   complement a piece of R1 that a new pair holds as its R2, or a piece of R2
   held as its R1, as the other mate would have read it. They reversed its bases
