@@ -249,13 +249,19 @@ def _strands(seqs):
     return tuple(sorted({*seqs, *(_reverse_complement(seq) for seq in seqs)}))
 
 
+def _cuts_known(enzyme):
+    """Whether Biopython knows where a Biopython enzyme cuts: not where its
+    cuts are None."""
+    return isinstance(enzyme.fst5, int) and isinstance(enzyme.fst3, int)
+
+
 def _ends(enzyme):
     """The filled-in ends of a Biopython enzyme, (left, right), or None if it
-    leaves no 5' overhang inside its site."""
-    size = enzyme.size
-    top, bottom = enzyme.fst5, size + enzyme.fst3
-    if not isinstance(top, int) or not isinstance(bottom, int):
+    leaves no 5' overhang inside its site, or its cuts are unknown."""
+    if not _cuts_known(enzyme):
         return None
+    size, top = enzyme.size, enzyme.fst5
+    bottom = size + enzyme.fst3
     if not 0 <= top < bottom <= size:
         return None
     return enzyme.site[:bottom], enzyme.site[top:]
@@ -280,15 +286,19 @@ def candidate(name):
     Raises
     ------
     ValueError
-        If Biopython knows no enzyme of that name, or if it leaves no 5'
-        overhang inside its site, which the fill-in would turn into a
-        junction.
+        If Biopython knows no enzyme of that name, nor where it cuts, or if
+        it leaves no 5' overhang inside its site, which the fill-in would
+        turn into a junction.
     """
     from Bio import Restriction
 
     enzyme = getattr(Restriction, name, None)
     if enzyme is None or not isinstance(enzyme, Restriction.Restriction.RestrictionType):
         raise ValueError(f"{name} is not a restriction enzyme Biopython knows.")
+    if not _cuts_known(enzyme):
+        raise ValueError(
+            f"Biopython does not know where {name} ({enzyme.site}) cuts, which its junction needs."
+        )
     ends = _ends(enzyme)
     if ends is None:
         raise ValueError(

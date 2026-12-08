@@ -112,11 +112,27 @@ def test_candidate_ends():
         ("EcoRV", "leaves no 5' overhang"),
         ("NotAnEnzyme", "is not a restriction enzyme"),
         ("CommOnly", "is not a restriction enzyme"),
+        ("Aba13301I", "Biopython does not know where Aba13301I"),
     ],
 )
 def test_candidate_refused(name, why):
     with pytest.raises(ValueError, match=why):
         hce.candidate(name)
+
+
+def test_guards():
+    # An enzyme whose cuts are unknown has no ends; a count against none
+    # expected, or a share of nothing, no number
+    from Bio.Restriction import Aba13301I
+
+    assert hce._ends(Aba13301I) is None
+    assert hce._ratio(3, 0) is None
+    assert hce._pct(1, 0) is None
+    # A site of too many codes to expand holds, and begins with, none
+    many = ("N" * 7,)
+    assert hce._stands_for(many[0]) > hce._MOST_EXPANSIONS
+    assert not hce._holds(many, ("GATC",))
+    assert not hce._begins(many, ("GATC",))
 
 
 def test_candidates():
