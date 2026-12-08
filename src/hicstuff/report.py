@@ -120,6 +120,14 @@ _DURATION = re.compile(r"generated after (\d+)h (\d+)m (\d+)s")
 #: The pairs file a cool or metacool matrix is built from, as the log names it.
 _MATRIX_PAIRS = re.compile(r"Generating matrix from pairs file (.+?) \(\d+ pairs in the file\)")
 
+#: What a run given no enzyme, whose log's header has an empty one, cut the
+#: genome with, as the lines after the header say it: the enzymes inferred
+#: from its reads (hicstuff.enzyme.summary), or chunks of a size in bp.
+_RUN_ENZYME = (
+    re.compile(r"Enzymes inferred from the first [\d,]+ (?:read pairs|reads): (\S+)\.$"),
+    re.compile(r"[Tt]he genome is cut into chunks of (\d+) bp"),
+)
+
 #: The final pairs a run may leave, after the removal of PCR duplicates, after
 #: filtering, or else as aligned.
 _PAIRS_FILES = ("valid_idx_pcrfree.pairs.gz", "valid_idx_filtered.pairs.gz", "valid_idx.pairs.gz")
@@ -380,9 +388,25 @@ def _ratio(part, whole):
     return part / whole
 
 
+def _run_enzyme(lines, header):
+    """What the run cut the genome with: the enzyme of its log's header, or,
+    for a run given none, what the lines after the header say (_RUN_ENZYME);
+    None for a log that says neither."""
+    enzyme = header.get("enzyme")
+    if enzyme != "":
+        return enzyme
+    for line in lines:
+        for pattern in _RUN_ENZYME:
+            match = pattern.search(line)
+            if match is not None:
+                return match[1]
+    return None
+
+
 def _run_section(lines, duration_s=None):
-    """The run's parameters, as its log's header gives them, and how long it
-    took, from its last line (or duration_s, from the pipeline itself)."""
+    """The run's parameters, as its log's header gives them, its enzyme as
+    the run cut the genome with (_run_enzyme), and how long it took, from its
+    last line (or duration_s, from the pipeline itself)."""
     header = log_header(lines)
     version = re.match(r"v?(\S+)", header.get("hicstuff", ""))
     started = header.get("date")
@@ -396,7 +420,7 @@ def _run_section(lines, duration_s=None):
     return {
         "version": version[1] if version else None,
         "started": started.replace(" ", "T") if started else None,
-        "enzyme": header.get("enzyme"),
+        "enzyme": _run_enzyme(lines, header),
         "input1": header.get("input1"),
         "input2": header.get("input2"),
         "genome": header.get("ref"),

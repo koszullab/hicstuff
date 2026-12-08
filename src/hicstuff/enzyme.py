@@ -846,12 +846,6 @@ def infer(sample, which="hic", seed_size=SEED_SIZE):
     Inference
     """
     tested = candidates(which)
-    logger.info(
-        "Looking for the restriction enzymes of the library in its first %d %s, among %d enzymes.",
-        sample.read_pairs,
-        "read pairs" if sample.paired else "reads",
-        len(tested),
-    )
     composition = _composition(sample)
     marks = {enzyme.name: _marks(sample, composition, enzyme) for enzyme in tested}
     called, explained_by = _call(tested, marks)

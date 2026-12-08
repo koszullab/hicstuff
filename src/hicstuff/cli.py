@@ -443,6 +443,12 @@ def _infer(forward, reverse, read_pairs=hce.READ_PAIRS, candidates="hic", seed_s
         raise click.ClickException(
             f"The enzymes of the reads cannot be inferred: {error}"
         ) from None
+    logger.info(
+        "Looking for the restriction enzymes of the library in its first %s %s, among %d enzymes.",
+        f"{sample.read_pairs:,}",
+        "read pairs" if sample.paired else "reads",
+        len(hce.candidates(candidates)),
+    )
     inference = hce.infer(sample, candidates, seed_size=seed_size)
     hce.log_summary(inference)
     return inference
@@ -555,9 +561,8 @@ def enzyme(forward, reverse, prefix, read_pairs, candidates, seed_size):
     "-e",
     "--enzyme",
     metavar="STR",
-    help="Comma-separated restriction enzyme(s). Without it, those the first million read "
-    "pairs tell, as hicstuff enzyme infers them: it writes their report, "
-    "<prefix>.enzyme_report.txt, .html and _mqc.yaml, and stops when none stands out.",
+    help="Comma-separated names of restriction enzymes: 'DpnII,HinfI'. If not provided, the "
+    "enzymes are inferred from the reads (see hicstuff enzyme).",
 )
 @click.option(
     "-m",
@@ -1033,10 +1038,9 @@ class _Binning(click.ParamType):
     "--enzyme",
     default=None,
     metavar="{STR|INT}",
-    help="Restriction enzyme name, or names, comma-separated; 'mnase'/'dnase'; or chunk size "
-    "in bp. Without it, those the first million read pairs tell, as hicstuff enzyme infers "
-    "them: the log holds their summary and the report their whole inference; chunks of "
-    "5000 bp when none stands out, or the run does not start from reads.",
+    help="Comma-separated names of restriction enzymes: 'DpnII,HinfI', 'mnase' or 'dnase', or "
+    "a chunk size in bp. If not provided, the enzymes are inferred from the reads (see "
+    "hicstuff enzyme).",
 )
 @click.option(
     "-f",

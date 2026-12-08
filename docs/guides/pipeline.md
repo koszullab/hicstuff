@@ -107,8 +107,9 @@ Any other `--genome` stops the run before it writes anything.
 enzymes separated by commas, or a fragment size in base pairs; see
 [Digesting a genome](digest.md). Without it, the pipeline infers the enzymes
 from the first million read pairs, as [`hicstuff enzyme`](../cli.md#enzyme)
-does: the log names them and summarises what the reads told, and the run's
-report holds the whole inference. When no enzyme stands out, with a warning,
+does: the log's header leaves its `enzyme` empty, the lines after it name
+them and summarise what the reads told, and the run's report holds the whole
+inference. When no enzyme stands out, with a warning,
 or when the run starts from BAM or pairs files, the genome is cut into chunks
 of 5000 bp. `--circular` (`-C`) treats every
 chromosome as circular, and `--size` (`-s`) leaves out the contigs shorter

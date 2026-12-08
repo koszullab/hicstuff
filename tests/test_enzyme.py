@@ -673,11 +673,20 @@ def test_pipeline_infers_the_enzymes(synthetic_lib, indexed_genome, run_pipeline
         aligner="bowtie2",
         prefix="lib",
     )
-    assert "## enzyme: DpnII\n" in run.log_text
+    # The header holds what the run was given, no enzyme; the lines after it,
+    # what it inferred
     header, _, body = run.log_text.partition("---\n")
-    assert "Enzymes inferred from the first 6,000 read pairs: DpnII." in body.splitlines()[0]
+    assert "## enzyme: \n" in header
+    first, inferred = body.splitlines()[:2]
+    assert first.endswith(
+        "--enzyme not specified: inferring the restriction enzymes from the reads "
+        "(see hicstuff enzyme)."
+    )
+    assert inferred.endswith("Enzymes inferred from the first 6,000 read pairs: DpnII.")
+    assert "Looking for" not in run.log_text
     sections, tables = read_txt(run.path("report.txt"))
     assert sections["run"]["enzyme"] == "DpnII"
+    assert sections["fragments"]["enzyme"] == "DpnII"
     assert sections["enzyme"]["enzymes"] == "DpnII"
     assert set(hce.TABLES) <= set(tables)
     assert list(sections)[:4] == ["report", "run", "commands", "enzyme"]
@@ -743,8 +752,14 @@ def test_pipeline_from_pairs_cuts_chunks(tmp_path, caplog):
         finally:
             hcl.remove_file_handler()
     log = next(tmp_path.glob("hicstuff_*.log")).read_text()
-    assert f"## enzyme: {hpi.DEFAULT_CHUNK}\n" in log
-    assert "the run does not start from reads, which would tell its enzymes" in log
+    header, _, body = log.partition("---\n")
+    assert "## enzyme: \n" in header
+    assert body.splitlines()[0].endswith(
+        "--enzyme not specified, and the run does not start from reads, which would tell its "
+        f"enzymes: the genome is cut into chunks of {hpi.DEFAULT_CHUNK} bp."
+    )
+    # The report's enzyme is what the run cut the genome with
+    assert hrep._run_section(log.splitlines())["enzyme"] == str(hpi.DEFAULT_CHUNK)
 
 
 def test_pipeline_filters_with_an_enzyme_alone(tmp_path, caplog):
@@ -784,12 +799,41 @@ def test_pipeline_refuses_reads_without_reads(tmp_path, caplog):
     assert "The enzymes of the reads cannot be inferred: No read in" in caplog.text
 
 
-def test_log_inferred(tmp_path, caplog):
-    none = _infer(tmp_path, n=300)
+def test_enzymes_of_run(tmp_path, caplog):
+    # Reads in which no enzyme stands out: chunks, with a warning
+    r1, r2 = _library(tmp_path, n=300)
+    with caplog.at_level(logging.INFO, logger="hicstuff"):
+        enzyme, inference = hpi._enzymes_of_run([str(r1)], [str(r2)], from_reads=True)
+    assert enzyme == hpi.DEFAULT_CHUNK
+    assert inference.enzymes == []
+    assert [record.levelname for record in caplog.records] == ["INFO", "WARNING", "WARNING"]
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages[0].startswith("--enzyme not specified: inferring")
+    assert messages[-1].startswith("The genome is cut into chunks of 5000 bp instead.")
+    # Filtering 3C events (-f) stops there
+    caplog.clear()
+    with pytest.raises(SystemExit), caplog.at_level(logging.ERROR, logger="hicstuff"):
+        hpi._enzymes_of_run([str(r1)], [str(r2)], from_reads=True, filter_events=True)
+    assert "Filtering 3C events (-f) needs a restriction enzyme: none stands out" in caplog.text
+    # A run that does not start from reads infers nothing
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="hicstuff"):
-        hpi._log_inferred(none, str(hpi.DEFAULT_CHUNK))
-    assert (
-        "and none stands out in the reads: the genome is cut into chunks of 5000 bp" in caplog.text
-    )
-    assert [record.levelname for record in caplog.records] == ["WARNING", "WARNING"]
+        assert hpi._enzymes_of_run([], [], from_reads=False) == (hpi.DEFAULT_CHUNK, None)
+    assert [record.levelname for record in caplog.records] == ["INFO"]
+
+
+@pytest.mark.parametrize(
+    ("body", "enzyme"),
+    [
+        ("Enzymes inferred from the first 1,000 read pairs: DpnII,HinfI.", "DpnII,HinfI"),
+        ("Enzymes inferred from the first 1,000 reads: DpnII.", "DpnII"),
+        ("The genome is cut into chunks of 5000 bp instead. Give the enzymes with -e.", "5000"),
+        ("Aligning the reads.", None),
+    ],
+)
+def test_the_enzyme_of_a_run_given_none(body, enzyme):
+    # Its log's header has an empty enzyme: the report's is what the lines
+    # after the header say the run cut the genome with
+    lines = ["## enzyme: ", "---", f"2026-12-08,01:46:28 :: INFO :: {body}"]
+    assert hrep._run_section(lines)["enzyme"] == enzyme
+    assert hrep._run_section(["## enzyme: DpnII", "---", lines[-1]])["enzyme"] == "DpnII"

@@ -12,9 +12,11 @@ follow [semantic versioning](https://semver.org).
   library from its first million read pairs, as `hicstuff enzyme` does (see
   Added), and cuts the genome at their sites, rather than into chunks of
   5000 bp: it cuts those when no enzyme stands out, with a warning, or when the
-  run starts from BAM or pairs files. The log's header names the enzymes
-  inferred, its first lines say what the reads told, and the run's report holds
-  the whole inference. `-f` without `--enzyme` stops when the reads tell none.
+  run starts from BAM or pairs files. The log's header holds what the run was
+  given, an empty `enzyme`; the lines after it say that the enzymes are
+  inferred, then what the reads told, and the run's report holds the whole
+  inference, its `enzyme` those the run cut the genome with. `-f` without
+  `--enzyme` stops when the reads tell none.
   In the API, `full_pipeline`'s `enzyme` is `None` by default, which infers
   them, rather than `5000`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 - `hicstuff cutsite` without `-e` infers the enzymes as well, writes their

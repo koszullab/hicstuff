@@ -221,15 +221,25 @@ shell. A run started from Python, by `full_pipeline`, has none unless its
 in-process, or in mapping mode `5spm`. `hicstuff stats` reads the statistics
 of the run from the log.
 
-A run given no `--enzyme` infers its enzymes from its first reads before it
-writes the header, whose `enzyme` line names them (or `5000`, the chunk size it
-cuts the genome into when none stands out, or when the run starts from BAM or
-pairs files). Its first lines say what the reads told: the enzymes, and for
-each the reads with its ligation junction and those that start at its cut
-site; or the strongest of the enzymes tested, and a warning. Its report holds
-the whole of it ([below](#the-report-of-a-run)).
+The header holds what the run was given: the `enzyme` line of a run given no
+`--enzyme` is empty. The run's first lines, after the header, say that it
+infers its enzymes from its first reads, then what the reads told: the
+enzymes, and for each the reads with its ligation junction and those that
+start at its cut site; or the strongest of the enzymes tested, with a warning,
+and that the genome is cut into chunks of 5000 bp. A run that starts from BAM
+or pairs files, which do not tell the enzymes, says that it cuts these chunks.
+Its report holds the whole inference ([below](#the-report-of-a-run)).
 
 ```text
+## hicstuff: v4.1.0 log file
+## date: 2026-12-08 01:46:20
+## cmd: hicstuff pipeline --genome genome.fa --outdir out/ R1.fq.gz R2.fq.gz
+## enzyme:
+## input1: R1.fq.gz
+## input2: R2.fq.gz
+## ref: genome.fa
+---
+2026-12-08,01:46:20 :: INFO :: --enzyme not specified: inferring the restriction enzymes from the reads (see hicstuff enzyme).
 2026-12-08,01:46:28 :: INFO :: Enzymes inferred from the first 1,000,000 read pairs: DpnII,HinfI.
 2026-12-08,01:46:28 :: INFO :: DpnII (N^GATC_N): its ligation junction in 1.63% of the reads, 19.04 times as often as expected; reads starting at its cut site: 8.58%, 16.76 times as often.
 2026-12-08,01:46:28 :: INFO :: HinfI (G^ANT_C): its ligation junction in 1.07% of the reads, 2.25 times as often as expected; reads starting at its cut site: 4.37%, 2.92 times as often; both at least 2 times, beside DpnII.
@@ -278,7 +288,7 @@ mapped_reads_pct    89.38
 | | `written` | | When it was written, in local time | |
 | `run` | `version` | | The version of hicstuff that ran the pipeline, from the log's header | |
 | | `started` | | When the run started | |
-| | `enzyme` | | `--enzyme` | |
+| | `enzyme` | | `--enzyme`; for a run given none, what its log says it cut the genome with: the enzymes it inferred from its reads, or the size of its chunks (`5000`) | |
 | | `input1`, `input2` | | The run's inputs | |
 | | `genome` | | Its reference (the header's `ref`) | |
 | | `aligner` | | The header's `aligner` line: bwa in-process, or mapping mode `5spm` | |
@@ -310,7 +320,7 @@ mapped_reads_pct    89.38
 | | `contacts` | pairs | The sum of its pixels | |
 | | `resolutions` | bp | An mcool's resolutions, comma-separated | |
 | | `balanced` | | `true` when the cool matrix holds balancing weights | |
-| `fragments` | `enzyme` | | `--enzyme` | |
+| `fragments` | `enzyme` | | The run's `enzyme`, above | |
 | | `fragments` | | The restriction fragments, or chunks of a fixed size | |
 | | `median_fragment_bp`, `mean_fragment_bp`, `longest_fragment_bp` | bp | Their lengths | |
 | | `contigs` | | The contigs of the fragments | |
