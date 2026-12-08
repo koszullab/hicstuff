@@ -14,6 +14,11 @@ follow [semantic versioning](https://semver.org).
   number in it (`<read>:10`, `<read>:11`, `<read>:20`). `-R` is optional with
   it, to cut single-end reads. In the API, `cut_ligation_sites` takes
   `mode="single"`, and then `fq_rev=None` and `digest_rev=None`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- A metacool map stores the restriction enzymes of `--enzyme` in its metadata,
+  as `enzymes`, a list of their names (`["DpnII", "HinfI"]` for
+  `-e DpnII,HinfI`), so that the tools that read the map, such as metaTOR, can
+  take them when not given theirs. A fragment size, `mnase` or `dnase`, which
+  cut at no site, store none. `pairs2metacool` takes `enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 
 ### Changed
 

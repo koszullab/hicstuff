@@ -1099,7 +1099,15 @@ def pairs2binnedcool(pairs_file, cool_file, binning, info_contigs, exclude):
 
 
 def pairs2metacool(
-    pairs_file, metacool_file, bins_file, exclude, threads=1, cmd=None, binning=0, info_contigs=None
+    pairs_file,
+    metacool_file,
+    bins_file,
+    exclude,
+    threads=1,
+    cmd=None,
+    binning=0,
+    info_contigs=None,
+    enzyme=None,
 ):
     """
     Make a metacool file from the pairs file, with one bin per fragment, or
@@ -1140,6 +1148,12 @@ def pairs2metacool(
     info_contigs : str or None
         Path to the info_contigs.txt of the run, whose contigs are binned
         with binning other than 0.
+    enzyme : str, list of str, int or None
+        The restriction enzymes of the library, as full_pipeline takes them:
+        a name, names separated by commas, or a list of names. They are stored
+        in the file's metadata as ``enzymes``, a list of names, so that the
+        tools that read the file, as metaTOR, can find them there. A fragment
+        size, mnase or dnase, which cut at no site, or None store none.
     """
     if _binned(binning):
         if info_contigs is None:
@@ -1152,6 +1166,12 @@ def pairs2metacool(
         )
         bins.columns = ["chrom", "start", "end"]
         bins = bins[~bins.chrom.isin(_excluded(exclude))].reset_index(drop=True)
+    metadata = {}
+    if cmd:
+        metadata["commands"] = [cmd]
+    enzymes = _enzymes(enzyme)
+    if enzymes:
+        metadata["enzymes"] = enzymes
     metacooler.from_pairs(
         uri=metacool_file,
         bins=bins,
@@ -1160,8 +1180,21 @@ def pairs2metacool(
         # for the matrix, as it does for a cool matrix.
         ps=False,
         nproc=threads,
-        metadata={"commands": [cmd]} if cmd else None,
+        metadata=metadata or None,
     )
+
+
+def _enzymes(enzyme):
+    """The names of the restriction enzymes of enzyme, as pairs2metacool takes
+    it, a list; None for a fragment size, mnase or dnase, which cut at no site,
+    or for None."""
+    if enzyme is None or isinstance(enzyme, int) or str(enzyme).isdigit():
+        return None
+    if isinstance(enzyme, str):
+        if enzyme.lower() in ("mnase", "dnase"):
+            return None
+        enzyme = enzyme.split(",")
+    return [name.strip() for name in enzyme]
 
 
 def cool2mcool(cool_file, output_file):
@@ -1697,7 +1730,10 @@ def full_pipeline(
         Extra arguments passed to `cooler balance` (default: None), which
         balances a binned cool matrix. Refused with metacool and none, but
         blank.
-    enzyme : int or strtest_data/genome/seq.fa
+    enzyme : int or str
+        The restriction enzyme, or several separated by commas (DpnII,HinfI),
+        or a fragment size in bp. A metacool matrix stores the enzymes in its
+        metadata (see pairs2metacool).
     circular : bool
         Use if the genome is circular.
     out_dir : str or None
@@ -2461,6 +2497,7 @@ def full_pipeline(
             cmd=cmd,
             binning=binning,
             info_contigs=info_contigs,
+            enzyme=enzyme,
         )
     elif mat_fmt == "cool":
         # Name matrix file in .cool

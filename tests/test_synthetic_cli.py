@@ -510,7 +510,8 @@ def test_pipeline_matrix_option_with_another_former_name(runner, tmp_path):
 
 def test_pipeline_metacool_matrix(runner, tmp_path):
     """-M metacool writes a metacool matrix, without the contigs of --exclude,
-    and stores the command line of the run, as its log records it."""
+    and stores the command line of the run, as its log records it, and the
+    enzyme of -e."""
     out_dir = tmp_path / "out"
     args = [*_WITHOUT_MATRIX, "-M", "metacool", "-E", "seq2", "-o", out_dir]
     invoke(runner, *args, "test_data/valid.pairs")
@@ -521,6 +522,7 @@ def test_pipeline_metacool_matrix(runner, tmp_path):
     assert mc.metadata["commands"] == [cmd.split("## cmd: ", 1)[1]]
     # CliRunner names the program after the function: cli
     assert mc.metadata["commands"][0].startswith("cli pipeline -S pairs -e DpnII")
+    assert mc.metadata["enzymes"] == ["DpnII"]
 
 
 def test_pipeline_command(runner, synthetic_lib, final_pairs, tmp_path, monkeypatch):

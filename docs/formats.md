@@ -114,7 +114,10 @@ it. It is neither zoomified nor balanced.
 - The contig of each bin is stored as an integer, where cooler tries an HDF5
   enum first, which is slow to write with many contigs (see
   [The contact map](guides/pipeline.md#the-contact-map)).
-- Its metadata hold the command line of the run (`commands`) and metacooler's
+- Its metadata hold the command line of the run (`commands`), the restriction
+  enzymes of `--enzyme` (`enzymes`), a list of their names, for the tools that
+  read the file, such as metaTOR, to take when not given theirs (none for a
+  fragment size, `mnase` or `dnase`, which cut at no site), and metacooler's
   counts of the contacts within and between contigs (`qc`), which
   `metacooler metadata get -k qc` prints. They are counted on the pairs, read
   by read, and split the contacts within a contig at 1001 bp: those whose
