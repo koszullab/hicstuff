@@ -12,11 +12,13 @@ follow [semantic versioning](https://semver.org).
   library from its first million read pairs, as `hicstuff enzyme` does (see
   Added), and cuts the genome at their sites, rather than into chunks of
   5000 bp: it cuts those when no enzyme stands out, with a warning, or when the
-  run starts from BAM or pairs files. The log's header names the enzymes
-  inferred, its first lines say what the reads told, and the run's report holds
-  the whole inference. `-f` without `--enzyme` stops when the reads tell none.
+  run starts from BAM or pairs files. The log's header holds what the run was
+  given, an empty `enzyme`; the lines after it say that the enzymes are
+  inferred, then what the reads told, and the run's report holds the whole
+  inference, its `enzyme` those the run cut the genome with. `-f` without
+  `--enzyme` stops when the reads tell none.
   In the API, `full_pipeline`'s `enzyme` is `None` by default, which infers
-  them, rather than `5000`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+  them, rather than `5000`. ([#148](https://github.com/koszullab/hicstuff/pull/148), [#149](https://github.com/koszullab/hicstuff/pull/149))
 - `hicstuff cutsite` without `-e` infers the enzymes as well, writes their
   report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`, and stops when
   none stands out: `-e` was required. ([#148](https://github.com/koszullab/hicstuff/pull/148))
@@ -27,13 +29,16 @@ follow [semantic versioning](https://semver.org).
   first reads (1M read pairs, `-n`): those whose ligation junctions
   (`GATCGATC` for DpnII), or whose ends at the start of reads (`GATC`), are at
   least 4 times as frequent as the reads' composition expects them, in at least
-  20 distinct sequences. It tests the enzymes of Hi-C and 3C protocols, every
-  commercial enzyme that leaves a 5' overhang (`-c all`), or those named;
-  prints those it finds, comma-separated as `-e` takes them; and writes their
-  report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`: the marks of
-  each enzyme tested, the junctions of those found, by read and along the
-  reads, those between two enzymes, the reads `hicstuff cutsite` would cut, and
-  the reads' lengths and GC. In the API, `hicstuff.enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+  20 distinct sequences; and, beside one of those, an enzyme whose two marks
+  are both at least 2 times as frequent, as HinfI's are beside DpnII's in an
+  Arima library (`min_both_enrichment` in the report). It tests the enzymes of
+  Hi-C and 3C protocols, every commercial enzyme that leaves a 5' overhang
+  (`-c all`), or those named; prints those it finds, comma-separated as `-e`
+  takes them; and writes their report, `<prefix>.enzyme_report.txt`, `.html`
+  and `_mqc.yaml`: the marks of each enzyme tested, the junctions of those
+  found, by read and along the reads, those between two enzymes, the reads
+  `hicstuff cutsite` would cut, and the reads' lengths and GC. In the API,
+  `hicstuff.enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148), [#149](https://github.com/koszullab/hicstuff/pull/149))
 - The report of a pipeline run that inferred its enzymes holds the inference:
   the section `enzyme` and the tables `enzyme_candidates`, `enzyme_hybrids`,
   `enzyme_junctions_per_read` and `enzyme_junction_positions`, and its page a

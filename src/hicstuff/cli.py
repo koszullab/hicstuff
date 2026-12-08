@@ -443,6 +443,12 @@ def _infer(forward, reverse, read_pairs=hce.READ_PAIRS, candidates="hic", seed_s
         raise click.ClickException(
             f"The enzymes of the reads cannot be inferred: {error}"
         ) from None
+    logger.info(
+        "Looking for the restriction enzymes of the library in its first %s %s, among %d enzymes.",
+        f"{sample.read_pairs:,}",
+        "read pairs" if sample.paired else "reads",
+        len(hce.candidates(candidates)),
+    )
     inference = hce.infer(sample, candidates, seed_size=seed_size)
     hce.log_summary(inference)
     return inference
@@ -504,7 +510,9 @@ def enzyme(forward, reverse, prefix, read_pairs, candidates, seed_size):
     An enzyme leaves two marks in the reads of a Hi-C library: its ligation
     junction (GATCGATC for DpnII), and reads that start at its cut site. An
     enzyme whose marks are at least 4 times as frequent as the reads'
-    composition expects them is the library's. It writes a report,
+    composition expects them is the library's; beside it, so is an enzyme
+    whose two marks are both at least 2 times as frequent, as HinfI's are
+    beside DpnII's in an Arima library. It writes a report,
     <prefix>.enzyme_report.txt, .html and _mqc.yaml: the marks of each enzyme
     tested, and the junctions of those found in the reads. It prints the
     enzymes found, comma-separated as -e takes them, or nothing when none
@@ -553,9 +561,8 @@ def enzyme(forward, reverse, prefix, read_pairs, candidates, seed_size):
     "-e",
     "--enzyme",
     metavar="STR",
-    help="Comma-separated restriction enzyme(s). Without it, those the first million read "
-    "pairs tell, as hicstuff enzyme infers them: it writes their report, "
-    "<prefix>.enzyme_report.txt, .html and _mqc.yaml, and stops when none stands out.",
+    help="Comma-separated names of restriction enzymes: 'DpnII,HinfI'. If not provided, the "
+    "enzymes are inferred from the reads (see hicstuff enzyme).",
 )
 @click.option(
     "-m",
@@ -1031,10 +1038,9 @@ class _Binning(click.ParamType):
     "--enzyme",
     default=None,
     metavar="{STR|INT}",
-    help="Restriction enzyme name, or names, comma-separated; 'mnase'/'dnase'; or chunk size "
-    "in bp. Without it, those the first million read pairs tell, as hicstuff enzyme infers "
-    "them: the log holds their summary and the report their whole inference; chunks of "
-    "5000 bp when none stands out, or the run does not start from reads.",
+    help="Comma-separated names of restriction enzymes: 'DpnII,HinfI', 'mnase' or 'dnase', or "
+    "a chunk size in bp. If not provided, the enzymes are inferred from the reads (see "
+    "hicstuff enzyme).",
 )
 @click.option(
     "-f",

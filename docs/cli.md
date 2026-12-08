@@ -51,7 +51,7 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 |---|---|---|
 | `-g, --genome` | *required* | The reference: a FASTA file, or for bowtie2 and bwa the prefix of its index, with or without the FASTA. |
 | `-S, --start-stage` | `fastq` | What the inputs are: `fastq`, `bam`, `pairs` (7 columns, uncompressed) or `pairs_idx` (9 columns, with fragments, uncompressed). |
-| `-e, --enzyme` | inferred | Restriction enzyme, or several separated by commas (`DpnII,HinfI`); a fragment size in bp; or `mnase` or `dnase`, for 100 bp fragments. Without it, those the first million read pairs tell, as [`enzyme`](#enzyme) infers them: the log's header names them, a summary follows it, and the run's report holds the whole inference. Chunks of 5000 bp when no enzyme stands out, with a warning, or when the run starts from BAM or pairs files. |
+| `-e, --enzyme` | inferred | Comma-separated names of restriction enzymes (`DpnII,HinfI`); `mnase` or `dnase`, for 100 bp fragments; or a chunk size in bp. If not provided, the enzymes are inferred from the first million read pairs, as [`enzyme`](#enzyme) infers them: the log's header has an empty `enzyme`, the lines after it say what the reads tell, and the run's report holds the whole inference. Chunks of 5000 bp when no enzyme stands out, with a warning, or when the run starts from BAM or pairs files. |
 | `-a, --aligner` | `bowtie2` | `bowtie2`, `bwa` or `minimap2`, for the mapping modes other than `5spm`, which aligns with `bwa`. |
 | `--aligner-backend` | `auto` | How bwa runs: `binary` (the bwa program), `python` (in-process, through pybwa) or `auto` (the program if it is on `PATH`, pybwa otherwise, and pybwa first in mode `5spm`). Default: `$HICSTUFF_ALIGNER_BACKEND`, else `auto`. |
 | `-m, --mapping` | `normal` | Mapping mode: `5spm`, the recommended one, `normal`, `iterative` or `cutsite`. See [Mapping modes](guides/alignment.md#mapping-modes). |
@@ -119,7 +119,10 @@ junction, two of its ends filled in and joined (`GATCGATC` for DpnII,
 another; and its end at the start of reads (`GATC`, `ANTC`), those that start
 at an end left unjoined, or where the reads were cut already. An enzyme tested
 whose marks are at least 4 times as frequent as the reads' composition expects
-them, in at least 20 distinct sequences, is the library's. `enzyme` prints
+them, in at least 20 distinct sequences, is the library's; beside it, so is an
+enzyme whose two marks are both at least 2 times as frequent, as HinfI's are
+beside DpnII's in an Arima library: its marks, of fewer definite bases, are
+many more by chance. `enzyme` prints
 those it finds, comma-separated as `-e` takes them, or nothing when none
 stands out, and writes their report: the marks of each enzyme tested, and the
 junctions of those found. [`cutsite`](#cutsite) and [`pipeline`](#pipeline)
@@ -236,7 +239,7 @@ hicstuff cutsite [OPTIONS]
 | `-F, --forward` | *required* | The R1 FASTQ file. |
 | `-R, --reverse` | *required*, except with `-m single` | The R2 FASTQ file, its reads in the same order. With `-m single` and without it, the reads of `-F` are cut alone. |
 | `-p, --prefix` | *required* | Output prefix: writes `<prefix>_R1.fq.gz` and `<prefix>_R2.fq.gz`, or `<prefix>.fq.gz` with `-m single`. |
-| `-e, --enzyme` | inferred | Restriction enzyme, or several separated by commas. Without it, those the first million read pairs tell, as [`enzyme`](#enzyme) infers them: `cutsite` writes their report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`, and stops when none stands out. |
+| `-e, --enzyme` | inferred | Comma-separated names of restriction enzymes (`DpnII,HinfI`). If not provided, the enzymes are inferred from the first million read pairs, as [`enzyme`](#enzyme) infers them: `cutsite` writes their report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`, and stops when none stands out. |
 | `-m, --mode` | `for_vs_rev` | The pieces paired: each of R1 with each of R2 (`for_vs_rev`), every two (`all`), or those next to each other (`pile`); or none, each piece written once as a single-end read (`single`). |
 | `-s, --seed-size` | `20` | A read is cut at a site only when the piece before it is longer than this; a shorter last piece is dropped. |
 | `-t, --threads` | `1` | Worker processes that cut the reads; `1` cuts them in hicstuff's own. The new files are the same, byte for byte, whatever the number. |

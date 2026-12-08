@@ -221,17 +221,28 @@ shell. A run started from Python, by `full_pipeline`, has none unless its
 in-process, or in mapping mode `5spm`. `hicstuff stats` reads the statistics
 of the run from the log.
 
-A run given no `--enzyme` infers its enzymes from its first reads before it
-writes the header, whose `enzyme` line names them (or `5000`, the chunk size it
-cuts the genome into when none stands out, or when the run starts from BAM or
-pairs files). Its first lines say what the reads told: the enzymes, and for
-each the reads with its ligation junction and those that start at its cut
-site; or the strongest of the enzymes tested, and a warning. Its report holds
-the whole of it ([below](#the-report-of-a-run)).
+The header holds what the run was given: the `enzyme` line of a run given no
+`--enzyme` is empty. The run's first lines, after the header, say that it
+infers its enzymes from its first reads, then what the reads told: the
+enzymes, and for each the reads with its ligation junction and those that
+start at its cut site; or the strongest of the enzymes tested, with a warning,
+and that the genome is cut into chunks of 5000 bp. A run that starts from BAM
+or pairs files, which do not tell the enzymes, says that it cuts these chunks.
+Its report holds the whole inference ([below](#the-report-of-a-run)).
 
 ```text
-2026-12-08,01:46:28 :: INFO :: Enzymes inferred from the first 1,000,000 read pairs: DpnII.
+## hicstuff: v4.1.0 log file
+## date: 2026-12-08 01:46:20
+## cmd: hicstuff pipeline --genome genome.fa --outdir out/ R1.fq.gz R2.fq.gz
+## enzyme:
+## input1: R1.fq.gz
+## input2: R2.fq.gz
+## ref: genome.fa
+---
+2026-12-08,01:46:20 :: INFO :: --enzyme not specified: inferring the restriction enzymes from the reads (see hicstuff enzyme).
+2026-12-08,01:46:28 :: INFO :: Enzymes inferred from the first 1,000,000 read pairs: DpnII,HinfI.
 2026-12-08,01:46:28 :: INFO :: DpnII (N^GATC_N): its ligation junction in 1.63% of the reads, 19.04 times as often as expected; reads starting at its cut site: 8.58%, 16.76 times as often.
+2026-12-08,01:46:28 :: INFO :: HinfI (G^ANT_C): its ligation junction in 1.07% of the reads, 2.25 times as often as expected; reads starting at its cut site: 4.37%, 2.92 times as often; both at least 2 times, beside DpnII.
 ```
 
 ## The report of a run
@@ -277,7 +288,7 @@ mapped_reads_pct    89.38
 | | `written` | | When it was written, in local time | |
 | `run` | `version` | | The version of hicstuff that ran the pipeline, from the log's header | |
 | | `started` | | When the run started | |
-| | `enzyme` | | `--enzyme` | |
+| | `enzyme` | | `--enzyme`; for a run given none, what its log says it cut the genome with: the enzymes it inferred from its reads, or the size of its chunks (`5000`) | |
 | | `input1`, `input2` | | The run's inputs | |
 | | `genome` | | Its reference (the header's `ref`) | |
 | | `aligner` | | The header's `aligner` line: bwa in-process, or mapping mode `5spm` | |
@@ -309,7 +320,7 @@ mapped_reads_pct    89.38
 | | `contacts` | pairs | The sum of its pixels | |
 | | `resolutions` | bp | An mcool's resolutions, comma-separated | |
 | | `balanced` | | `true` when the cool matrix holds balancing weights | |
-| `fragments` | `enzyme` | | `--enzyme` | |
+| `fragments` | `enzyme` | | The run's `enzyme`, above | |
 | | `fragments` | | The restriction fragments, or chunks of a fixed size | |
 | | `median_fragment_bp`, `mean_fragment_bp`, `longest_fragment_bp` | bp | Their lengths | |
 | | `contigs` | | The contigs of the fragments | |
@@ -376,6 +387,15 @@ DpnII's `GATCGATC`, the longer is the library's only where its marks are at
 least half the shorter's: otherwise they are the shorter's, which chance
 flanked; and where they are, the shorter's marks are the longer's.
 
+Beside an enzyme that is the library's, an enzyme whose two marks are both at
+least 2 times as frequent as expected (`min_both_enrichment`), in as many
+distinct sequences, is the library's too: as HinfI is beside DpnII in an Arima
+library. Its marks are of fewer definite bases (`GANTANTC` and `ANTC`, 6 and 3,
+against DpnII's 8 and 4), which chance makes many more of, and a second enzyme
+leaves fewer of its own: in Arima libraries of 2x35 bp reads, HinfI's were 2.2
+to 2.9 times as frequent as expected, and no other enzyme tested had both
+above 1.05.
+
 The enzymes tested are those of Hi-C and 3C protocols by default: DpnII
 (MboI, Sau3AI), HinfI, DdeI, MseI, MluCI, HpaII (MspI), CviQI (Csp6I), BfaI,
 CviAII, FatI, HindIII, NcoI, BglII, BamHI and EcoRI. `-c all` tests every
@@ -402,6 +422,7 @@ number, `format_version`: 1.
 | | `candidates` | | The enzymes tested: `hic`, `all`, or their names | |
 | | `tested` | | How many | |
 | | `min_enrichment` | | The enrichment a mark needs: 4 | |
+| | `min_both_enrichment` | | The enrichment both marks of an enzyme need, beside an enzyme whose marks pass `min_enrichment`: 2 | |
 | | `min_count` | | The distinct sequences a mark needs: 20 | |
 | | `paired` | | `true` for read pairs, `false` for single-end reads | |
 | | `read_pairs` | pairs | The read pairs read; `NA` for single-end reads | |
