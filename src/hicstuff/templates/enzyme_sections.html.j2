@@ -44,6 +44,12 @@
 
 {% macro share(value) -%}{% if value is none %}NA{% else %}{{ kit.number(value, 2) }}%{% endif %}{%- endmacro %}
 
+{#- The enrichment both marks of an enzyme need beside an enzyme found, as
+    text; empty for a report written before it was a key. -#}
+{% macro both_bar(e) -%}
+{%- if e.min_both_enrichment is defined and e.min_both_enrichment is not none -%}{{ kit.number(e.min_both_enrichment, 0) }}{%- endif -%}
+{%- endmacro %}
+
 {#- What was read: read pairs, or reads when they are single-end. -#}
 {% macro read(e) -%}
 {%- if e.paired -%}{{ kit.number(e.read_pairs) }} read pairs{%- else -%}{{ kit.number(e.reads) }} reads{%- endif -%}
@@ -54,7 +60,7 @@
 {% if e.enzymes %}
 <div class="cx-callout cx-callout--ok">
   <p class="cx-callout__title">{{ e.enzymes | replace(",", ", ") }}</p>
-  <p>The marks of {{ "these enzymes" if "," in e.enzymes else "this enzyme" }} stand out in the first {{ read(e) }}: ligation junctions, or reads that start at a cut site, at least {{ kit.number(e.min_enrichment, 0) }} times as frequent as the reads' composition expects them, in at least {{ kit.number(e.min_count) }} distinct sequences, among the {{ e.tested }} enzymes tested ({{ e.candidates }}).</p>
+  <p>The marks of {{ "these enzymes" if "," in e.enzymes else "this enzyme" }} stand out in the first {{ read(e) }}: ligation junctions, or reads that start at a cut site, at least {{ kit.number(e.min_enrichment, 0) }} times as frequent as the reads' composition expects them, in at least {{ kit.number(e.min_count) }} distinct sequences, among the {{ e.tested }} enzymes tested ({{ e.candidates }}){% if both_bar(e) %}; or, beside an enzyme whose marks do, both its marks at least {{ both_bar(e) }} times as frequent{% endif %}.</p>
 </div>
 {% else %}
 <div class="cx-callout cx-callout--warn">
@@ -66,7 +72,7 @@
 
 {#- The enzymes tested: their marks, as a plot and a table. -#}
 {% macro candidates(e, tables, columns, figures, sample) -%}
-{% if "plot-enzyme-candidates" in figures %}{{ kit.plot("plot-enzyme-candidates", "The marks of the strongest enzymes: how many times as frequent as the reads' composition expects them (the dashed line: " ~ kit.number(e.min_enrichment, 0) ~ " times)") }}{% endif %}
+{% if "plot-enzyme-candidates" in figures %}{{ kit.plot("plot-enzyme-candidates", "The marks of the strongest enzymes: how many times as frequent as the reads' composition expects them (the dashed line: " ~ kit.number(e.min_enrichment, 0) ~ " times" ~ ("; the dotted line: " ~ both_bar(e) ~ " times, both marks of an enzyme beside one found" if both_bar(e) else "") ~ ")") }}{% endif %}
 <p class="cx-report__note">An enzyme leaves two marks: its ligation junction (<em>Junction</em>), two of its ends filled in and joined, which a read crosses where its fragment was joined to another; and its end (<em>Start</em>), which a read starts with when it starts at a cut site: an end left unjoined, or a junction where the reads were cut already. Each is counted, and compared with the count that the reads' composition expects (<em>Expected</em>): their <em>enrichment</em>. <em>Distinct</em>: in how many sequences, a junction and the 8 bases on each side of it, a read's first 16 bases; the copies of a locus count once. <em>Explained by</em>: the enzyme whose marks these are, of a site that holds this one's or that this one's holds.</p>
 {{ kit.table("table-enzyme-candidates", tables.enzyme_candidates, candidate_columns, labels=candidate_labels, file=sample ~ "_enzyme_candidates.csv", placeholder="Filter the enzymes") }}
 {%- endmacro %}

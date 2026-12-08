@@ -230,8 +230,9 @@ site; or the strongest of the enzymes tested, and a warning. Its report holds
 the whole of it ([below](#the-report-of-a-run)).
 
 ```text
-2026-12-08,01:46:28 :: INFO :: Enzymes inferred from the first 1,000,000 read pairs: DpnII.
+2026-12-08,01:46:28 :: INFO :: Enzymes inferred from the first 1,000,000 read pairs: DpnII,HinfI.
 2026-12-08,01:46:28 :: INFO :: DpnII (N^GATC_N): its ligation junction in 1.63% of the reads, 19.04 times as often as expected; reads starting at its cut site: 8.58%, 16.76 times as often.
+2026-12-08,01:46:28 :: INFO :: HinfI (G^ANT_C): its ligation junction in 1.07% of the reads, 2.25 times as often as expected; reads starting at its cut site: 4.37%, 2.92 times as often; both at least 2 times, beside DpnII.
 ```
 
 ## The report of a run
@@ -376,6 +377,15 @@ DpnII's `GATCGATC`, the longer is the library's only where its marks are at
 least half the shorter's: otherwise they are the shorter's, which chance
 flanked; and where they are, the shorter's marks are the longer's.
 
+Beside an enzyme that is the library's, an enzyme whose two marks are both at
+least 2 times as frequent as expected (`min_both_enrichment`), in as many
+distinct sequences, is the library's too: as HinfI is beside DpnII in an Arima
+library. Its marks are of fewer definite bases (`GANTANTC` and `ANTC`, 6 and 3,
+against DpnII's 8 and 4), which chance makes many more of, and a second enzyme
+leaves fewer of its own: in Arima libraries of 2x35 bp reads, HinfI's were 2.2
+to 2.9 times as frequent as expected, and no other enzyme tested had both
+above 1.05.
+
 The enzymes tested are those of Hi-C and 3C protocols by default: DpnII
 (MboI, Sau3AI), HinfI, DdeI, MseI, MluCI, HpaII (MspI), CviQI (Csp6I), BfaI,
 CviAII, FatI, HindIII, NcoI, BglII, BamHI and EcoRI. `-c all` tests every
@@ -402,6 +412,7 @@ number, `format_version`: 1.
 | | `candidates` | | The enzymes tested: `hic`, `all`, or their names | |
 | | `tested` | | How many | |
 | | `min_enrichment` | | The enrichment a mark needs: 4 | |
+| | `min_both_enrichment` | | The enrichment both marks of an enzyme need, beside an enzyme whose marks pass `min_enrichment`: 2 | |
 | | `min_count` | | The distinct sequences a mark needs: 20 | |
 | | `paired` | | `true` for read pairs, `false` for single-end reads | |
 | | `read_pairs` | pairs | The read pairs read; `NA` for single-end reads | |

@@ -119,7 +119,10 @@ junction, two of its ends filled in and joined (`GATCGATC` for DpnII,
 another; and its end at the start of reads (`GATC`, `ANTC`), those that start
 at an end left unjoined, or where the reads were cut already. An enzyme tested
 whose marks are at least 4 times as frequent as the reads' composition expects
-them, in at least 20 distinct sequences, is the library's. `enzyme` prints
+them, in at least 20 distinct sequences, is the library's; beside it, so is an
+enzyme whose two marks are both at least 2 times as frequent, as HinfI's are
+beside DpnII's in an Arima library: its marks, of fewer definite bases, are
+many more by chance. `enzyme` prints
 those it finds, comma-separated as `-e` takes them, or nothing when none
 stands out, and writes their report: the marks of each enzyme tested, and the
 junctions of those found. [`cutsite`](#cutsite) and [`pipeline`](#pipeline)

@@ -504,7 +504,9 @@ def enzyme(forward, reverse, prefix, read_pairs, candidates, seed_size):
     An enzyme leaves two marks in the reads of a Hi-C library: its ligation
     junction (GATCGATC for DpnII), and reads that start at its cut site. An
     enzyme whose marks are at least 4 times as frequent as the reads'
-    composition expects them is the library's. It writes a report,
+    composition expects them is the library's; beside it, so is an enzyme
+    whose two marks are both at least 2 times as frequent, as HinfI's are
+    beside DpnII's in an Arima library. It writes a report,
     <prefix>.enzyme_report.txt, .html and _mqc.yaml: the marks of each enzyme
     tested, and the junctions of those found in the reads. It prints the
     enzymes found, comma-separated as -e takes them, or nothing when none

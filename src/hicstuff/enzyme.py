@@ -20,11 +20,17 @@ least :data:`MIN_ENRICHMENT` times as frequent as expected, in at least
 :data:`MIN_COUNT` distinct sequences: a junction with the :data:`_FLANK`
 bases on each side of it, a read's first :data:`_HEAD` bases. The copies of
 one locus, its PCR duplicates or a repeat, are one sequence, and make no
-enzyme in a small sample; junctions, whose two sides vary, are each one. Of
-two enzymes whose marks hold one another, as BglII's junction ``AGATCGATCT``
-holds DpnII's ``GATCGATC``, the longer is the library's only where its marks
-are most of the shorter's (:data:`NESTED_SHARE`): otherwise they are the
-shorter's, which chance flanked.
+enzyme in a small sample; junctions, whose two sides vary, are each one.
+Beside an enzyme that is, an enzyme is the library's too when both its marks
+are at least :data:`MIN_BOTH_ENRICHMENT` times as frequent as expected, in as
+many distinct sequences: as HinfI is beside DpnII in an Arima library. Its
+marks are of fewer definite bases (``GANTANTC`` and ``ANTC``, 6 and 3, against
+DpnII's 8 and 4), which chance makes many more of, and a second enzyme leaves
+fewer of its own. Of two enzymes whose marks hold one another, as BglII's
+junction ``AGATCGATCT`` holds DpnII's ``GATCGATC``, the longer is the
+library's only where its marks are most of the shorter's
+(:data:`NESTED_SHARE`): otherwise they are the shorter's, which chance
+flanked.
 
 The enzymes tested are those of Hi-C and 3C protocols (:data:`PANEL`) by
 default, or every commercial enzyme Biopython knows that cuts inside its
@@ -79,6 +85,14 @@ PANEL = (
 #: How many times as frequent as the reads' composition expects a mark of an
 #: enzyme must be for the enzyme to be the library's.
 MIN_ENRICHMENT = 4.0
+
+#: How many times as frequent as the reads' composition expects both marks of
+#: an enzyme must be, each in MIN_COUNT distinct sequences, for the enzyme to
+#: be the library's beside an enzyme that is (see _call). In the Arima
+#: libraries of 2x35 bp reads it was set on, HinfI's two marks were 2.2 to 2.9
+#: times as frequent as expected, beside DpnII; no other enzyme of PANEL had
+#: both above 1.05.
+MIN_BOTH_ENRICHMENT = 2.0
 
 #: In how many distinct sequences, at least, a mark must be seen for its
 #: enzyme to be the library's (see _contexts and _starting).
@@ -657,8 +671,8 @@ def _marks(sample, composition, enzyme):
     )
 
 
-def _passes(distinct, enrichment):
-    return enrichment is not None and enrichment >= MIN_ENRICHMENT and distinct >= MIN_COUNT
+def _passes(distinct, enrichment, at_least=MIN_ENRICHMENT):
+    return enrichment is not None and enrichment >= at_least and distinct >= MIN_COUNT
 
 
 #: The most sequences of bases a site may stand for to be compared with
@@ -689,33 +703,62 @@ def _begins(longer, shorter):
     return all(regex.match(seq) for pattern in longer for seq in _expand(pattern))
 
 
+#: The two marks of an enzyme, as _Marks counts them: their count, their
+#: distinct sequences, their enrichment, and whether those of an enzyme hold
+#: those of another.
+_SIGNALS = (
+    (
+        "junctions",
+        "distinct_junctions",
+        "junction_enrichment",
+        lambda a, b: _holds(a.junctions, b.junctions),
+    ),
+    ("starts", "distinct_starts", "start_enrichment", lambda a, b: _begins(a.starts, b.starts)),
+)
+
+
+def _passing(enzymes, marks, distinct, enrichment, at_least=MIN_ENRICHMENT):
+    """The names of the enzymes whose mark, its distinct sequences and its
+    enrichment, passes (at_least, MIN_COUNT)."""
+    return {
+        enzyme.name
+        for enzyme in enzymes
+        if _passes(
+            getattr(marks[enzyme.name], distinct), getattr(marks[enzyme.name], enrichment), at_least
+        )
+    }
+
+
 def _call(enzymes, marks):
     """The enzymes of the library, and, for each enzyme that is not but whose
     marks pass, the enzyme whose marks they are, which explains them.
 
     An enzyme is the library's when its junctions, or the reads that start at
-    its site, pass (MIN_ENRICHMENT, MIN_COUNT). Of two enzymes, a longer
+    its site, pass (MIN_ENRICHMENT, MIN_COUNT); and, beside an enzyme that is,
+    when both pass (MIN_BOTH_ENRICHMENT, MIN_COUNT). Of two enzymes, a longer
     whose marks hold those of a shorter, the longer passes only if its marks
     are at least NESTED_SHARE of the shorter's; then the shorter's are its,
     and the shorter does not pass on them."""
-    signals = (
-        (
-            "junctions",
-            "distinct_junctions",
-            "junction_enrichment",
-            lambda a, b: _holds(a.junctions, b.junctions),
-        ),
-        ("starts", "distinct_starts", "start_enrichment", lambda a, b: _begins(a.starts, b.starts)),
-    )
-    called, explained_by = set(), {}
-    for count, distinct, enrichment, nested in signals:
-        passing = {
-            enzyme.name
-            for enzyme in enzymes
-            if _passes(
-                getattr(marks[enzyme.name], distinct), getattr(marks[enzyme.name], enrichment)
+    called, explained_by = _nested(enzymes, marks)
+    if called:
+        # Beside an enzyme found, those whose two marks pass more weakly
+        both = set.intersection(
+            *(
+                _passing(enzymes, marks, distinct, enrichment, MIN_BOTH_ENRICHMENT)
+                for _, distinct, enrichment, _ in _SIGNALS
             )
-        }
+        )
+        called, explained_by = _nested(enzymes, marks, both)
+    return called, explained_by
+
+
+def _nested(enzymes, marks, both=frozenset()):
+    """The enzymes of the library, and the enzyme that explains each other
+    enzyme that passes (see _call). An enzyme passes on a mark that passes
+    (MIN_ENRICHMENT, MIN_COUNT), and on both when it is named in both."""
+    called, explained_by = set(), {}
+    for count, distinct, enrichment, nested in _SIGNALS:
+        passing = _passing(enzymes, marks, distinct, enrichment) | both
         explained = {}
         for longer, shorter in itertools.permutations(enzymes, 2):
             if longer.name not in passing or longer.site == shorter.site:
@@ -858,6 +901,7 @@ def _sample_section(sample, which, tested):
         "candidates": which if isinstance(which, str) else ",".join(which),
         "tested": tested,
         "min_enrichment": MIN_ENRICHMENT,
+        "min_both_enrichment": MIN_BOTH_ENRICHMENT,
         "min_count": MIN_COUNT,
         "paired": sample.paired,
         "read_pairs": sample.read_pairs if sample.paired else None,
@@ -1095,15 +1139,28 @@ def summary(inference):
         ]
     lines = [f"Enzymes inferred from the first {read}: {inference.found}."]
     table = inference.tables["enzyme_candidates"].set_index("enzyme")
+    # Those whose marks stand out on their own, and those found beside them
+    alone = [name for name in inference.enzymes if _stands_out(table.loc[name])]
     for name in inference.enzymes:
         row = table.loc[name]
+        beside = (
+            f"; both at least {MIN_BOTH_ENRICHMENT:g} times, beside {', '.join(alone)}"
+            if alone and name not in alone
+            else ""
+        )
         lines.append(
             f"{name} ({row['site']}): its ligation junction in {_shown(row['junction_reads_pct'], '.2f')}% "
             f"of the reads, {_shown(row['junction_enrichment'], 'g')} times as often as expected; reads "
             f"starting at its cut site: {_shown(row['start_reads_pct'], '.2f')}%, "
-            f"{_shown(row['start_enrichment'], 'g')} times as often."
+            f"{_shown(row['start_enrichment'], 'g')} times as often{beside}."
         )
     return lines
+
+
+def _stands_out(row):
+    """Whether the enzyme of a row of the candidates' table has a mark that
+    passes on its own (MIN_ENRICHMENT, MIN_COUNT)."""
+    return any(_passes(row[distinct], row[enrichment]) for _, distinct, enrichment, _ in _SIGNALS)
 
 
 def _shown(value, spec):
@@ -1284,9 +1341,13 @@ def figures(section, tables):
     the marks of the enzymes tested (plot-enzyme-candidates), the reads by
     their number of junctions (plot-enzyme-per-read), and where the junctions
     are in the reads (plot-enzyme-positions); each left out when there is
-    nothing to draw. It reads the tables alone, so that a report read back
-    draws them again."""
+    nothing to draw. It reads the tables, and the section's
+    min_both_enrichment, so that a report read back draws them again."""
     plots = {}
+    # The bars of the enrichments: a mark on its own, dashed; both, dotted
+    bars = [(MIN_ENRICHMENT, "dash")]
+    if section.get("min_both_enrichment") is not None:
+        bars.append((section["min_both_enrichment"], "dot"))
     table = tables.get("enzyme_candidates")
     if table is not None and len(table):
         table = _numbers(
@@ -1339,13 +1400,14 @@ def figures(section, tables):
                 "shapes": [
                     {
                         "type": "line",
-                        "x0": MIN_ENRICHMENT,
-                        "x1": MIN_ENRICHMENT,
+                        "x0": at,
+                        "x1": at,
                         "yref": "paper",
                         "y0": 0,
                         "y1": 1,
-                        "line": {"dash": "dash", "width": 1},
+                        "line": {"dash": dash, "width": 1},
                     }
+                    for at, dash in bars
                 ],
             },
         }
