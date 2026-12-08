@@ -1,0 +1,123 @@
+{#- The restriction enzymes of a library, inferred from its first reads
+    (hicstuff.enzyme), on chromokit's report kit: the pieces of the page of
+    hicstuff enzyme (enzyme.html.j2) and of the page of a pipeline run that
+    inferred them (report.html.j2). Each takes the section enzyme of
+    report.txt (e) and, for those that draw or list, the page's tables,
+    columns, figures and sample. -#}
+{% import "_report/macros.html.j2" as kit %}
+{% set candidate_labels = {
+  "enzyme": "Enzyme",
+  "site": "Site",
+  "junction": "Junction",
+  "start": "Start",
+  "junctions": "Junctions",
+  "distinct_junctions": "Distinct junctions",
+  "expected_junctions": "Expected junctions",
+  "junction_enrichment": "Junction enrichment",
+  "junction_reads_pct": "Reads with a junction (%)",
+  "start_reads": "Reads starting at a site",
+  "distinct_starts": "Distinct starts",
+  "expected_start_reads": "Expected starts",
+  "start_enrichment": "Start enrichment",
+  "start_reads_pct": "Reads starting at a site (%)",
+  "called": "Found",
+  "explained_by": "Explained by",
+  "isoschizomers": "Isoschizomers",
+} %}
+{#- The columns of the candidates' table, in the page: the verdict and the
+    enrichments first, which report.txt has after the sites. -#}
+{% set candidate_columns = [
+  "enzyme", "called", "explained_by", "junction_enrichment", "start_enrichment",
+  "junctions", "distinct_junctions", "expected_junctions", "junction_reads_pct",
+  "start_reads", "distinct_starts", "expected_start_reads", "start_reads_pct",
+  "site", "junction", "start", "isoschizomers",
+] %}
+{% set hybrid_labels = {
+  "enzymes": "Enzymes",
+  "junction": "Junction",
+  "junctions": "Junctions",
+  "distinct_junctions": "Distinct junctions",
+  "expected_junctions": "Expected junctions",
+  "junction_enrichment": "Junction enrichment",
+  "junction_reads_pct": "Reads with a junction (%)",
+} %}
+
+{% macro share(value) -%}{% if value is none %}NA{% else %}{{ kit.number(value, 2) }}%{% endif %}{%- endmacro %}
+
+{#- What was read: read pairs, or reads when they are single-end. -#}
+{% macro read(e) -%}
+{%- if e.paired -%}{{ kit.number(e.read_pairs) }} read pairs{%- else -%}{{ kit.number(e.reads) }} reads{%- endif -%}
+{%- endmacro %}
+
+{#- The enzymes found, or that none stands out. -#}
+{% macro verdict(e) -%}
+{% if e.enzymes %}
+<div class="cx-callout cx-callout--ok">
+  <p class="cx-callout__title">{{ e.enzymes | replace(",", ", ") }}</p>
+  <p>The marks of {{ "these enzymes" if "," in e.enzymes else "this enzyme" }} stand out in the first {{ read(e) }}: ligation junctions, or reads that start at a cut site, at least {{ kit.number(e.min_enrichment, 0) }} times as frequent as the reads' composition expects them, in at least {{ kit.number(e.min_count) }} distinct sequences, among the {{ e.tested }} enzymes tested ({{ e.candidates }}).</p>
+</div>
+{% else %}
+<div class="cx-callout cx-callout--warn">
+  <p class="cx-callout__title">No enzyme stands out</p>
+  <p>In the first {{ read(e) }}, no mark of the {{ e.tested }} enzymes tested ({{ e.candidates }}) is at least {{ kit.number(e.min_enrichment, 0) }} times as frequent as the reads' composition expects it, in at least {{ kit.number(e.min_count) }} distinct sequences. The strongest marks, {{ e.top_candidate }}'s, are {{ kit.number(e.top_enrichment, 2) }} times as frequent{% if e.top_enrichment >= e.min_enrichment %}, in too few distinct sequences: copies of a few loci, PCR duplicates or a repeat{% endif %}. The library may be of MNase, of DNase, or of an enzyme not tested: <code>hicstuff enzyme -c all</code> tests every commercial enzyme that leaves a 5' overhang.</p>
+</div>
+{% endif %}
+{%- endmacro %}
+
+{#- The enzymes tested: their marks, as a plot and a table. -#}
+{% macro candidates(e, tables, columns, figures, sample) -%}
+{% if "plot-enzyme-candidates" in figures %}{{ kit.plot("plot-enzyme-candidates", "The marks of the strongest enzymes: how many times as frequent as the reads' composition expects them (the dashed line: " ~ kit.number(e.min_enrichment, 0) ~ " times)") }}{% endif %}
+<p class="cx-report__note">An enzyme leaves two marks: its ligation junction (<em>Junction</em>), two of its ends filled in and joined, which a read crosses where its fragment was joined to another; and its end (<em>Start</em>), which a read starts with when it starts at a cut site: an end left unjoined, or a junction where the reads were cut already. Each is counted, and compared with the count that the reads' composition expects (<em>Expected</em>): their <em>enrichment</em>. <em>Distinct</em>: in how many sequences, a junction and the 8 bases on each side of it, a read's first 16 bases; the copies of a locus count once. <em>Explained by</em>: the enzyme whose marks these are, of a site that holds this one's or that this one's holds.</p>
+{{ kit.table("table-enzyme-candidates", tables.enzyme_candidates, candidate_columns, labels=candidate_labels, file=sample ~ "_enzyme_candidates.csv", placeholder="Filter the enzymes") }}
+{%- endmacro %}
+
+{#- The junctions of the enzymes found: their numbers, the reads by their
+    junctions, where they are, and the junctions between two enzymes. -#}
+{% macro junctions(e, tables, columns, figures, sample) -%}
+{% if e.enzymes %}
+{% set values = [("Reads with a junction", share(e.junction_reads_pct))] %}
+{% if e.paired %}
+{% set values = values + [
+  ("R1 with a junction", share(e.r1_junction_reads_pct)),
+  ("R2 with a junction", share(e.r2_junction_reads_pct)),
+  ("Pairs with a junction", share(e.junction_pairs_pct)),
+  ("Pairs with one in each read", share(e.both_junction_pairs_pct)),
+] %}
+{% endif %}
+{% set values = values + [
+  ("Junctions per read", kit.number(e.mean_junctions_per_read, 3)),
+  ("Reads starting at a cut site", share(e.site_start_reads_pct)),
+  ("Reads hicstuff cutsite would cut", share(e.cut_reads_pct)),
+  ("Pieces per read", kit.number(e.mean_pieces_per_read, 3)),
+] %}
+{{ kit.facts(values) }}
+<p class="cx-report__note">The junctions are those <code>hicstuff cutsite -e {{ e.enzymes }}</code> cuts the reads at, a junction of an enzyme or between two; it cuts a read 4 bases into each, into pieces longer than its seed size ({{ kit.number(e.seed_size_bp) }} bp).</p>
+<div class="cx-report__grid">
+  {% if "plot-enzyme-per-read" in figures %}{{ kit.plot("plot-enzyme-per-read", "The reads by their junctions") }}{% endif %}
+  {% if "plot-enzyme-positions" in figures %}{{ kit.plot("plot-enzyme-positions", "Where the junctions are in the reads") }}{% endif %}
+</div>
+{% if tables.enzyme_hybrids %}
+<h3>Between two enzymes</h3>
+<p class="cx-report__note">An end of one enzyme joined to an end of the other, which a library cut by both holds.</p>
+{{ kit.table("table-enzyme-hybrids", tables.enzyme_hybrids, columns.enzyme_hybrids, labels=hybrid_labels, file=sample ~ "_enzyme_hybrids.csv", placeholder="Filter the junctions") }}
+{% endif %}
+{% else %}
+<p class="cx-report__lead">No enzyme stands out: no junction to count.</p>
+{% endif %}
+{%- endmacro %}
+
+{#- What was read. -#}
+{% macro reads(e) -%}
+{% set values = [] %}
+{% if e.paired %}{% set values = values + [("Read pairs", kit.number(e.read_pairs))] %}{% endif %}
+{% set values = values + [
+  ("Reads", kit.number(e.reads)),
+  ("Bases", kit.number(e.bases)),
+  ("Mean length", kit.number(e.mean_read_length_bp, 1) ~ " bp" if e.mean_read_length_bp is not none else "NA"),
+  ("Shortest", kit.number(e.min_read_length_bp) ~ " bp" if e.min_read_length_bp is not none else "NA"),
+  ("Longest", kit.number(e.max_read_length_bp) ~ " bp" if e.max_read_length_bp is not none else "NA"),
+  ("GC", share(e.gc_pct)),
+  ("N", share(e.n_pct)),
+] %}
+{{ kit.facts(values) }}
+{%- endmacro %}

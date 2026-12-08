@@ -6,8 +6,39 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+### Breaking changes
+
+- `hicstuff pipeline` without `--enzyme` infers the restriction enzymes of the
+  library from its first million read pairs, as `hicstuff enzyme` does (see
+  Added), and cuts the genome at their sites, rather than into chunks of
+  5000 bp: it cuts those when no enzyme stands out, with a warning, or when the
+  run starts from BAM or pairs files. The log's header names the enzymes
+  inferred, its first lines say what the reads told, and the run's report holds
+  the whole inference. `-f` without `--enzyme` stops when the reads tell none.
+  In the API, `full_pipeline`'s `enzyme` is `None` by default, which infers
+  them, rather than `5000`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff cutsite` without `-e` infers the enzymes as well, writes their
+  report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`, and stops when
+  none stands out: `-e` was required. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+
 ### Added
 
+- `hicstuff enzyme` infers the restriction enzymes of a Hi-C library from its
+  first reads (1M read pairs, `-n`): those whose ligation junctions
+  (`GATCGATC` for DpnII), or whose ends at the start of reads (`GATC`), are at
+  least 4 times as frequent as the reads' composition expects them, in at least
+  20 distinct sequences. It tests the enzymes of Hi-C and 3C protocols, every
+  commercial enzyme that leaves a 5' overhang (`-c all`), or those named;
+  prints those it finds, comma-separated as `-e` takes them; and writes their
+  report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`: the marks of
+  each enzyme tested, the junctions of those found, by read and along the
+  reads, those between two enzymes, the reads `hicstuff cutsite` would cut, and
+  the reads' lengths and GC. In the API, `hicstuff.enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- The report of a pipeline run that inferred its enzymes holds the inference:
+  the section `enzyme` and the tables `enzyme_candidates`, `enzyme_hybrids`,
+  `enzyme_junctions_per_read` and `enzyme_junction_positions`, and its page a
+  section Enzyme. `hicstuff report` takes them again from the run's report.
+  The report's format stays 1: a section that comes does not raise it. ([#148](https://github.com/koszullab/hicstuff/pull/148))
 - `hicstuff cutsite -m single` writes the pieces of the reads once each, as
   single-end reads, to one file, `<prefix>.fq.gz`: those of R1, then those of
   R2, as sequenced, each named after its read, followed by its mate and its

@@ -51,7 +51,7 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 |---|---|---|
 | `-g, --genome` | *required* | The reference: a FASTA file, or for bowtie2 and bwa the prefix of its index, with or without the FASTA. |
 | `-S, --start-stage` | `fastq` | What the inputs are: `fastq`, `bam`, `pairs` (7 columns, uncompressed) or `pairs_idx` (9 columns, with fragments, uncompressed). |
-| `-e, --enzyme` | `5000` | Restriction enzyme, or several separated by commas (`DpnII,HinfI`); a fragment size in bp; or `mnase` or `dnase`, for 100 bp fragments. |
+| `-e, --enzyme` | inferred | Restriction enzyme, or several separated by commas (`DpnII,HinfI`); a fragment size in bp; or `mnase` or `dnase`, for 100 bp fragments. Without it, those the first million read pairs tell, as [`enzyme`](#enzyme) infers them: the log's header names them, a summary follows it, and the run's report holds the whole inference. Chunks of 5000 bp when no enzyme stands out, with a warning, or when the run starts from BAM or pairs files. |
 | `-a, --aligner` | `bowtie2` | `bowtie2`, `bwa` or `minimap2`, for the mapping modes other than `5spm`, which aligns with `bwa`. |
 | `--aligner-backend` | `auto` | How bwa runs: `binary` (the bwa program), `python` (in-process, through pybwa) or `auto` (the program if it is on `PATH`, pybwa otherwise, and pybwa first in mode `5spm`). Default: `$HICSTUFF_ALIGNER_BACKEND`, else `auto`. |
 | `-m, --mapping` | `normal` | Mapping mode: `5spm`, the recommended one, `normal`, `iterative` or `cutsite`. See [Mapping modes](guides/alignment.md#mapping-modes). |
@@ -60,7 +60,7 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 | `--skip-count` | off | Do not count the reads of the FASTQ files before aligning them. |
 | `-C, --circular` | off | The chromosomes are circular, for the distance law. |
 | `-s, --size` | `0` | Minimum contig size in bp: shorter contigs, and the pairs with a mate on them, are left out. |
-| `-f, --filter` | off | Remove the uncuts, loops and impossible pairs. Needs a restriction enzyme. |
+| `-f, --filter` | off | Remove the uncuts, loops and impossible pairs. Needs a restriction enzyme: given, or inferred from the reads. |
 | `-D, --duplicates` | off | Remove the PCR duplicates. |
 | `-M, --matrix` | `cool`, or `metacool` from 50,000 contigs | Format of the contact map: `cool`, `metacool`, `bg2` or `graal`; or `none`, for no map: the run ends with its pairs file. `metacool` is [metacooler](https://pypi.org/project/metacooler/)'s cool file for metagenomes, made by `metacooler create pairs`: one bin per fragment, or the bins of `--binning`, but neither zoomified nor balanced. It is the default from 50,000 contigs in the map (those that `--size` and `--exclude` keep), with or without `--binning`, and the run warns of it: cooler is slow to write a cool file of that many contigs. `-M cool` writes the cool file all the same, and warns that it is slow. `-z true` and `--balancing-args`, options of the cool map, are refused with `metacool`, given or by default; `--binning`, `--balancing-args` and `--exclude` with `none`; all but for `--binning 0` and blank values. |
 | `-b, --binning` | `0` | Bin the cool or metacool map: a bin size in bp (`1000`), or a BED file of bins (`bins.bed`: contig, start and end, tab-separated, no header line), whose bins on the contigs of the map are its bins; `0` keeps one bin per fragment. The pairs are binned from their positions. A BED file is checked before the run starts, and against the genome before the reads are aligned: its bins must be on contigs of the genome and end within them. |
@@ -86,6 +86,9 @@ and `<prefix>.report.html`, or `hicstuff.report.*` without `--prefix`.
 # Reads to a fragment-level cool, in the recommended mapping mode
 hicstuff pipeline -m 5spm -e DpnII -g genome.fa -o out/ R1.fq.gz R2.fq.gz
 
+# The same, its enzymes inferred from the reads
+hicstuff pipeline -m 5spm -g genome.fa -o out/ R1.fq.gz R2.fq.gz
+
 # An Arima library, filtered, binned at 1 kb and up, balanced
 hicstuff pipeline -m 5spm -e DpnII,HinfI -b 1000 -t 8 -f -D -P sample -g genome.fa \
     -o out/ R1.fq.gz R2.fq.gz
@@ -98,6 +101,45 @@ hicstuff pipeline -m 5spm -e DpnII -g genome.fa -o out/ lib1_*_R1.fq.gz lib1_*_R
 ```
 
 ## Processing
+
+### `enzyme` { #enzyme }
+
+Infer the restriction enzymes of a Hi-C library from its first reads, and
+write their report. **API:** `hicstuff.enzyme.read_sample`,
+`hicstuff.enzyme.infer`, `hicstuff.enzyme.write_report`. **Format:**
+[The enzyme report](formats.md#the-enzyme-report).
+
+```console
+hicstuff enzyme [OPTIONS]
+```
+
+An enzyme leaves two marks in the reads of a Hi-C library: its ligation
+junction, two of its ends filled in and joined (`GATCGATC` for DpnII,
+`GANTANTC` for HinfI), which a read crosses where its fragment was joined to
+another; and its end at the start of reads (`GATC`, `ANTC`), those that start
+at an end left unjoined, or where the reads were cut already. An enzyme tested
+whose marks are at least 4 times as frequent as the reads' composition expects
+them, in at least 20 distinct sequences, is the library's. `enzyme` prints
+those it finds, comma-separated as `-e` takes them, or nothing when none
+stands out, and writes their report: the marks of each enzyme tested, and the
+junctions of those found. [`cutsite`](#cutsite) and [`pipeline`](#pipeline)
+infer the enzymes so when not given `-e`.
+
+| Option | Default | Description |
+|---|---|---|
+| `-F, --forward` | *required* | The R1 FASTQ file, plain or gzipped; several, comma-separated, are read one after the other. |
+| `-R, --reverse` | none | The R2 FASTQ file, or files; without it, the reads are single-end. |
+| `-p, --prefix` | the R1 file's name | The report's files: `<prefix>.enzyme_report.txt`, `<prefix>.enzyme_report.html` and `<prefix>.enzyme_report_mqc.yaml`. By default, the R1 file's name without its extensions and its mate's tag (`sample` for `sample_R1.fq.gz`), in the current directory. |
+| `-n, --reads` | `1000000` | The read pairs read, from the start of the files; `0` reads them all. |
+| `-c, --candidates` | `hic` | The enzymes tested: `hic`, those of Hi-C and 3C protocols (DpnII, HinfI, DdeI, MseI, MluCI, HpaII, CviQI, BfaI, CviAII, FatI, HindIII, NcoI, BglII, BamHI and EcoRI, and their isoschizomers: MboI is DpnII's); `all`, every commercial enzyme that cuts inside its site and leaves a 5' overhang; or names, comma-separated. An enzyme that leaves a 3' overhang or blunt ends, as NlaIII, leaves no junction of its own, and is not tested. |
+| `-s, --seed-size` | `20` | The seed size of [`cutsite`](#cutsite), for the reads it would cut. |
+
+```bash
+hicstuff enzyme -F R1.fq.gz -R R2.fq.gz -p qc/sample
+# Cut the reads at the junctions of the enzymes found
+hicstuff cutsite -e "$(hicstuff enzyme -F R1.fq.gz -R R2.fq.gz)" \
+    -F R1.fq.gz -R R2.fq.gz -p cut/sample
+```
 
 ### `digest` { #digest }
 
@@ -194,7 +236,7 @@ hicstuff cutsite [OPTIONS]
 | `-F, --forward` | *required* | The R1 FASTQ file. |
 | `-R, --reverse` | *required*, except with `-m single` | The R2 FASTQ file, its reads in the same order. With `-m single` and without it, the reads of `-F` are cut alone. |
 | `-p, --prefix` | *required* | Output prefix: writes `<prefix>_R1.fq.gz` and `<prefix>_R2.fq.gz`, or `<prefix>.fq.gz` with `-m single`. |
-| `-e, --enzyme` | *required* | Restriction enzyme, or several separated by commas. |
+| `-e, --enzyme` | inferred | Restriction enzyme, or several separated by commas. Without it, those the first million read pairs tell, as [`enzyme`](#enzyme) infers them: `cutsite` writes their report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`, and stops when none stands out. |
 | `-m, --mode` | `for_vs_rev` | The pieces paired: each of R1 with each of R2 (`for_vs_rev`), every two (`all`), or those next to each other (`pile`); or none, each piece written once as a single-end read (`single`). |
 | `-s, --seed-size` | `20` | A read is cut at a site only when the piece before it is longer than this; a shorter last piece is dropped. |
 | `-t, --threads` | `1` | Worker processes that cut the reads; `1` cuts them in hicstuff's own. The new files are the same, byte for byte, whatever the number. |

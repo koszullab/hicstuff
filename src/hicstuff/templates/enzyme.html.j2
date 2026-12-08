@@ -1,0 +1,42 @@
+{#- The page of hicstuff enzyme, on chromokit's report kit: the restriction
+    enzymes of a library, inferred from its first reads (hicstuff.enzyme).
+    The kit's base gives the header, the overview's cards (the MultiQC
+    columns), the Run section (report.commands), the Files section and the
+    footer; this page adds the overview's other cards and its sections, which
+    the page of a pipeline run that inferred its enzymes shows too
+    (enzyme_sections.html.j2). Its numbers are those of report.txt. -#}
+{% extends "_report/base.html.j2" %}
+{% import "_report/macros.html.j2" as kit %}
+{% import "enzyme_sections.html.j2" as enzyme %}
+{% set e = report.enzyme %}
+{% set nav = [("enzymes", "Enzymes"), ("junctions", "Junctions"), ("reads", "Reads")] %}
+
+{% block overview %}
+{{ super() }}
+<div class="cx-report__cards">
+  {{ kit.stat("Enzymes", (e.enzymes | replace(",", ", ")) if e.enzymes else "None", "found among the " ~ e.tested ~ " tested" if e.enzymes else "stands out among the " ~ e.tested ~ " tested") }}
+  {{ kit.stat("Strongest", e.top_candidate, kit.number(e.top_enrichment, 2) ~ " times as frequent as expected") }}
+  {{ kit.stat("Read", enzyme.read(e), "from the start of the files") }}
+</div>
+{{ enzyme.verdict(e) }}
+{% endblock %}
+
+{% block sections %}
+<section id="enzymes" class="cx-report__section">
+  <h2>Enzymes</h2>
+  <p class="cx-report__lead">The enzymes the reads were tested for, those found first, then by the larger enrichment of their two marks.</p>
+  {{ enzyme.candidates(e, tables, columns, figures, sample) }}
+</section>
+
+<section id="junctions" class="cx-report__section">
+  <h2>Junctions</h2>
+  <p class="cx-report__lead">The ligation junctions of the enzymes found in the reads, and the reads that start at their cut sites.</p>
+  {{ enzyme.junctions(e, tables, columns, figures, sample) }}
+</section>
+
+<section id="reads" class="cx-report__section">
+  <h2>Reads</h2>
+  <p class="cx-report__lead">The reads read, from the start of the files.</p>
+  {{ enzyme.reads(e) }}
+</section>
+{% endblock %}

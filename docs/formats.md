@@ -221,6 +221,19 @@ shell. A run started from Python, by `full_pipeline`, has none unless its
 in-process, or in mapping mode `5spm`. `hicstuff stats` reads the statistics
 of the run from the log.
 
+A run given no `--enzyme` infers its enzymes from its first reads before it
+writes the header, whose `enzyme` line names them (or `5000`, the chunk size it
+cuts the genome into when none stands out, or when the run starts from BAM or
+pairs files). Its first lines say what the reads told: the enzymes, and for
+each the reads with its ligation junction and those that start at its cut
+site; or the strongest of the enzymes tested, and a warning. Its report holds
+the whole of it ([below](#the-report-of-a-run)).
+
+```text
+2026-12-08,01:46:28 :: INFO :: Enzymes inferred from the first 1,000,000 read pairs: DpnII.
+2026-12-08,01:46:28 :: INFO :: DpnII (N^GATC_N): its ligation junction in 1.63% of the reads, 19.04 times as often as expected; reads starting at its cut site: 8.58%, 16.76 times as often.
+```
+
 ## The report of a run
 
 The report of a run of `hicstuff pipeline`, for one sample, which the
@@ -270,6 +283,7 @@ mapped_reads_pct    89.38
 | | `aligner` | | The header's `aligner` line: bwa in-process, or mapping mode `5spm` | |
 | | `duration_s` | s | How long the run took | |
 | `commands` | `pipeline` | | The command line of the run, from the header's `cmd` | |
+| `enzyme` | | | For a run given no `--enzyme` that started from reads: the enzymes it inferred from them, the section of [the enzyme report](#the-enzyme-report) | |
 | `pairs` | `read_pairs` | pairs | The read pairs sequenced, as counted before the alignment; with `--skip-count`, half the reads aligned | Read pairs |
 | | `reads` | reads | The reads aligned, single ends: twice the read pairs, or more in mapping mode `cutsite` | |
 | | `mapped_reads` | reads | Those mapped with a quality of at least `--quality-min` | |
@@ -307,6 +321,12 @@ mapped_reads_pct    89.38
 |---|---|---|---|
 | `distance_law` | `distance_bp` | bp | The distances of the run's distance law, on its logarithmic scale |
 | | `probability` | | The probability of a contact at that distance, averaged over the chromosomes or arms, with 6 significant digits |
+| `enzyme_candidates`, `enzyme_hybrids`, `enzyme_junctions_per_read`, `enzyme_junction_positions` | | | With the section `enzyme`: the tables of [the enzyme report](#the-enzyme-report) |
+
+The run writes no file of its own for the enzymes it inferred: its report
+holds them, and `hicstuff report` takes them again from the run's report, that
+in the directory of the report it writes, or else the run's own, when its
+section `run` is of the same run (`started`).
 
 ### report_mqc.yaml
 
@@ -316,3 +336,113 @@ mapped, duplicates, trans), each with its title, description and format. A
 value that is `NA` leaves its column out of the row. Every sample's file
 carries the same `id`, and MultiQC merges them into one table: with metaTOR's
 report of the same sample, under the same name, the sample has one row.
+
+## The enzyme report
+
+The restriction enzymes of a library, inferred from its first reads by
+`hicstuff enzyme`, and by `hicstuff cutsite` without `-e`; the report of a
+pipeline run given no `--enzyme` holds its sections and tables. Its three
+files are named after the prefix of the command (`-p`):
+
+| File | What it holds |
+|---|---|
+| `<prefix>.enzyme_report.txt` | Every number of the inference, for scripts: below. `hicstuff.enzyme.read_inference` reads it back, from the kit's `read_txt`. |
+| `<prefix>.enzyme_report_mqc.yaml` | The library's row of MultiQC's General Statistics table: `id: hicstuff_enzyme`, and the two columns below (junctions, cut-site starts). |
+| `<prefix>.enzyme_report.html` | A page to read the inference with: the enzymes found, the marks of each enzyme tested, as a plot and a table, the junctions of the enzymes found, and the reads read. |
+
+### How the enzymes are inferred
+
+An enzyme leaves two marks in the reads of a Hi-C library, whose DNA it cuts,
+and whose ends are filled in and joined:
+
+- its ligation junction: two of its ends joined once filled in, from the
+  site's start to its bottom strand's cut, then from its top strand's cut to
+  its end (`GATCGATC` for DpnII, `^GATC`; `GANTANTC` for HinfI, `G^ANTC`). A
+  read crosses one where its fragment was joined to another;
+- its end, filled in, at the start of a read (`GATC`, `ANTC`): a read that
+  starts at an end left unjoined (a dangling end), or at a junction where the
+  reads were cut already, as `hicstuff cutsite` cuts them.
+
+Each is counted in the first reads (1,000,000 read pairs by default), and
+compared with the count that the reads' own composition expects: that of a
+Markov chain of order 2 over their bases, which keeps their 3-mers, learnt on
+the first 200,000 reads without their first 8 bases. An enzyme is the
+library's when either of its marks is at least 4 times as frequent as expected
+(`min_enrichment`), in at least 20 distinct sequences (`min_count`): a
+junction with the 8 bases on each side of it, a read's first 16 bases. The
+copies of one locus, its PCR duplicates or a repeat, are one sequence. Of two
+enzymes whose marks hold one another, as BglII's junction `AGATCGATCT` holds
+DpnII's `GATCGATC`, the longer is the library's only where its marks are at
+least half the shorter's: otherwise they are the shorter's, which chance
+flanked; and where they are, the shorter's marks are the longer's.
+
+The enzymes tested are those of Hi-C and 3C protocols by default: DpnII
+(MboI, Sau3AI), HinfI, DdeI, MseI, MluCI, HpaII (MspI), CviQI (Csp6I), BfaI,
+CviAII, FatI, HindIII, NcoI, BglII, BamHI and EcoRI. `-c all` tests every
+commercial enzyme Biopython knows that cuts inside its site and leaves a 5'
+overhang, one per site and cuts. An enzyme that leaves a 3' overhang, as
+NlaIII, or blunt ends, leaves no junction of its own, and is not tested.
+
+### enzyme_report.txt
+
+As [report.txt](#reporttxt): `[section]`, then a key and its value per line;
+`[table: name]`, then a header and a row per line. Its format is its first
+number, `format_version`: 1.
+
+| Section | Key | Unit | What it is | MultiQC |
+|---|---|---|---|---|
+| `report` | `format_version` | | The report's format: 1 | |
+| | `sample` | | The prefix's last part | the row |
+| | `r1`, `r2` | | The FASTQ files read, comma-separated; no `r2` for single-end reads | |
+| | `hicstuff_enzyme_version` | | The version of hicstuff that wrote the report | |
+| | `written` | | When it was written, in local time | |
+| `enzyme` | `enzymes` | | The enzymes found, the strongest first, comma-separated as `-e` takes them; `NA` when none stands out | |
+| | `top_candidate` | | The enzyme tested whose marks are the strongest, of those whose marks are their own | |
+| | `top_enrichment` | | How many times as frequent as expected its stronger mark is | |
+| | `candidates` | | The enzymes tested: `hic`, `all`, or their names | |
+| | `tested` | | How many | |
+| | `min_enrichment` | | The enrichment a mark needs: 4 | |
+| | `min_count` | | The distinct sequences a mark needs: 20 | |
+| | `paired` | | `true` for read pairs, `false` for single-end reads | |
+| | `read_pairs` | pairs | The read pairs read; `NA` for single-end reads | |
+| | `reads` | reads | The reads read, of both mates | |
+| | `bases` | bp | Their bases | |
+| | `mean_read_length_bp`, `min_read_length_bp`, `max_read_length_bp` | bp | Their lengths | |
+| | `gc_pct` | % | G and C of their A, C, G and T | |
+| | `n_pct` | % | Their bases other than A, C, G and T | |
+| | `junction_reads_pct` | % | The reads with a ligation junction of the enzymes found, of one or between two, as `hicstuff cutsite` finds them; `NA` without an enzyme | Junctions |
+| | `r1_junction_reads_pct`, `r2_junction_reads_pct` | % | Of R1, of R2 | |
+| | `junction_pairs_pct` | % | The read pairs with a junction in either read | |
+| | `both_junction_pairs_pct` | % | The read pairs with a junction in each read | |
+| | `mean_junctions_per_read` | | The junctions per read | |
+| | `site_start_reads_pct` | % | The reads that start at a cut site of the enzymes found | Cut-site starts |
+| | `seed_size_bp` | bp | The seed size of `hicstuff cutsite` (`-s`) | |
+| | `cut_reads_pct` | % | The reads `hicstuff cutsite` would cut into two pieces or more, at the junctions, with that seed size | |
+| | `mean_pieces_per_read` | | The pieces it would cut a read into: a read no longer than the seed size is none | |
+| `commands` | `enzyme`, or `cutsite` | | The command line that wrote the report | |
+
+| Table | Column | Unit | What it is |
+|---|---|---|---|
+| `enzyme_candidates` | `enzyme` | | An enzyme tested: those found first, then by the stronger of their marks |
+| | `site` | | Its site and cuts, as Biopython writes them: `N^GATC_N`, `^` the top strand's cut, `_` the bottom one's |
+| | `junction` | | Its ligation junction, and its reverse complement when it is another, comma-separated |
+| | `start` | | Its ends, as a read that starts at one reads them |
+| | `junctions` | | Its junctions in the reads |
+| | `distinct_junctions` | | In how many sequences: a junction and the 8 bases on each side of it |
+| | `expected_junctions` | | How many the reads' composition expects |
+| | `junction_enrichment` | | `junctions` of `expected_junctions` |
+| | `junction_reads_pct` | % | The reads with its junction |
+| | `start_reads` | reads | The reads that start with its end |
+| | `distinct_starts` | | In how many sequences: their first 16 bases |
+| | `expected_start_reads` | reads | How many the reads' composition expects |
+| | `start_enrichment` | | `start_reads` of `expected_start_reads` |
+| | `start_reads_pct` | % | `start_reads` of the reads |
+| | `called` | | `true` for an enzyme found |
+| | `explained_by` | | For an enzyme whose marks would make it the library's, the enzyme whose marks they are, of a site that holds its own or that its own holds |
+| | `isoschizomers` | | The other commercial enzymes of its site and cuts, comma-separated |
+| `enzyme_hybrids` | `enzymes` | | Two enzymes found, `A+B` |
+| | `junction`, `junctions`, `distinct_junctions`, `expected_junctions`, `junction_enrichment`, `junction_reads_pct` | | As above, for the junctions of an end of one joined to an end of the other, which a library cut by both holds |
+| `enzyme_junctions_per_read` | `junctions` | | `0` to `3`, then `4+`: the junctions of the enzymes found in a read |
+| | `reads`, `reads_pct` | reads, % | The reads with that many |
+| `enzyme_junction_positions` | `position_bp` | bp | The start of a bin of positions in the reads, at most 50 bins |
+| | `junctions` | | The junctions that start in it |

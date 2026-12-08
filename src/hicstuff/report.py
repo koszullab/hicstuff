@@ -16,6 +16,12 @@ its restriction fragments; and its distance law. chromokit's report kit
 (``hicstuff._report``) writes it. ``hicstuff pipeline`` writes it at its end,
 and ``hicstuff report`` writes it again from the run's directory.
 
+A run given no enzyme infers them from its first reads (``hicstuff.enzyme``),
+and writes no file of its own for it: its report holds the inference, in the
+section ``enzyme`` and the tables ``enzyme_*``, those of ``hicstuff enzyme``.
+``hicstuff report`` takes them again from the run's report, which they are in
+alone.
+
 The report's format is :data:`FORMAT_VERSION`: a key, a column, a unit or a
 MultiQC column that changes or goes raises it; one that comes does not.
 ``docs/formats.md`` documents every key.
@@ -33,6 +39,7 @@ import numpy as np
 import pandas as pd
 
 import hicstuff.distance_law as hcdl
+import hicstuff.enzyme as hce
 import hicstuff.stats as hcs
 from hicstuff import __version__
 from hicstuff.log import logger
@@ -655,7 +662,27 @@ def distance_law_table(distance_law):
     return table, curves
 
 
-def collect(run, *, sample=None, duration_s=None, report_dir=None):
+def _inferred(run, started, sample, report_dir):
+    """The enzymes the run inferred, as its report holds them: the report of
+    sample in report_dir, which is written again, or else the run's own, if
+    either is that run's (the run section's started); None for a run whose
+    report holds none."""
+    from hicstuff._report import read_txt
+
+    paths = [report_paths(report_dir, sample)[0], report_paths(run.outdir, run.sample)[0]]
+    for path in dict.fromkeys(paths):
+        if started is None or not isfile(path):
+            continue
+        try:
+            sections, tables = read_txt(path)
+        except (OSError, ValueError):
+            continue
+        if sections.get("run", {}).get("started") == started:
+            return hce.read_inference(sections, tables)
+    return None
+
+
+def collect(run, *, sample=None, duration_s=None, report_dir=None, enzyme=None):
     """Gather the report of a run, from what it left in its directory.
 
     Parameters
@@ -672,6 +699,9 @@ def collect(run, *, sample=None, duration_s=None, report_dir=None):
     report_dir : str
         Where the page will be, which its links to the run's outputs start
         from; by default, the run's directory.
+    enzyme : hicstuff.enzyme.Inference
+        The enzymes the run inferred, given none, for the pipeline's own
+        report; by default, those of the run's report, if it holds them.
 
     Returns
     -------
@@ -694,10 +724,13 @@ def collect(run, *, sample=None, duration_s=None, report_dir=None):
 
     fragments, lengths = fragments_section(run.fragments, run.contigs, run_section["enzyme"])
     ps_table, curves = distance_law_table(run.distance_law)
+    if enzyme is None:
+        enzyme = _inferred(run, run_section["started"], sample, report_dir)
     sections = {
         "report": report_section(tool(), sample, {"outdir": run.outdir}),
         "run": run_section,
         "commands": {"pipeline": cmd},
+        **({"enzyme": enzyme.section} if enzyme is not None else {}),
         "pairs": pairs_section(run.log),
         "contacts": contacts_section(run.pairs),
         "matrix": matrix_section(run.matrix),
@@ -712,7 +745,10 @@ def collect(run, *, sample=None, duration_s=None, report_dir=None):
             "distance_law": name(run.distance_law),
         },
     }
-    report = Report(sections=sections, tables={"distance_law": ps_table})
+    tables = {"distance_law": ps_table}
+    if enzyme is not None:
+        tables.update(enzyme.tables)
+    report = Report(sections=sections, tables=tables)
     txt, _, mqc = report_files(sample)
     outputs = [
         path
@@ -726,9 +762,12 @@ def collect(run, *, sample=None, duration_s=None, report_dir=None):
     inputs = {"Run": run.outdir}
     if run_section["genome"]:
         inputs["Genome"] = run_section["genome"]
+    plots = figures(report, lengths, curves)
+    if enzyme is not None:
+        plots.update(hce.figures(enzyme.section, enzyme.tables))
     return Collected(
         report=report,
-        figures=figures(report, lengths, curves),
+        figures=plots,
         inputs=inputs,
         links=links,
     )
@@ -861,7 +900,9 @@ def figures(report, lengths, curves):
 # ---------------------------------------------------------------------------
 
 
-def write_report(outdir, *, log=None, sample=None, report_dir=None, force=False, duration_s=None):
+def write_report(
+    outdir, *, log=None, sample=None, report_dir=None, force=False, duration_s=None, enzyme=None
+):
     """Write the report of a pipeline run, from its output directory.
 
     Parameters
@@ -880,6 +921,8 @@ def write_report(outdir, *, log=None, sample=None, report_dir=None, force=False,
         existing one is refused before anything is read.
     duration_s : int
         How long the run took, in seconds (see collect).
+    enzyme : hicstuff.enzyme.Inference
+        The enzymes the run inferred (see collect).
 
     Returns
     -------
@@ -905,7 +948,9 @@ def write_report(outdir, *, log=None, sample=None, report_dir=None, force=False,
             f"The report exists already: {', '.join(existing)}. Use --force to overwrite it."
         )
     os.makedirs(report_dir, exist_ok=True)
-    collected = collect(run, sample=sample, duration_s=duration_s, report_dir=report_dir)
+    collected = collect(
+        run, sample=sample, duration_s=duration_s, report_dir=report_dir, enzyme=enzyme
+    )
     written = write_files(
         collected.report,
         report_dir,

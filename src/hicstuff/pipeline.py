@@ -34,6 +34,7 @@ import hicstuff.bwamem as hbm
 import hicstuff.cutsite as hcc
 import hicstuff.digest as hcd
 import hicstuff.distance_law as hcdl
+import hicstuff.enzyme as hce
 import hicstuff.filter as hcf
 import hicstuff.io as hio
 import hicstuff.iteralign as hci
@@ -481,6 +482,10 @@ COORD_SORT_KEYS = ["chr1", "pos1", "chr2", "pos2", "strand1", "strand2"]
 
 # The formats of the contact matrix, and none for no matrix.
 MATRIX_FORMATS = ("graal", "bg2", "cool", "metacool", "none")
+
+# The size, in bp, of the chunks a run cuts the genome into when it is given
+# no enzyme and its reads tell none, or it does not start from reads
+DEFAULT_CHUNK = 5000
 
 # From this many contigs in the matrix, a cool matrix is slow to write: cooler
 # tries to store the contig of each bin as an HDF5 enum of one member per
@@ -1548,6 +1553,29 @@ def split_inputs(args, start_stage="fastq"):
     return forward, reverse
 
 
+def _log_inferred(inference, enzyme):
+    """Log what a run given no enzyme made of it: what its reads tell
+    (inference, None for a run that does not start from reads), and the
+    chunks it cuts the genome into when they tell none."""
+    if inference is not None:
+        hce.log_summary(inference)
+    if enzyme != str(DEFAULT_CHUNK):
+        return
+    if inference is not None:
+        logger.warning(
+            "No enzyme given (-e), and none stands out in the reads: the genome is cut into "
+            "chunks of %d bp. Give the enzymes with -e, or test every commercial enzyme with "
+            "hicstuff enzyme -c all.",
+            DEFAULT_CHUNK,
+        )
+    else:
+        logger.info(
+            "No enzyme given (-e): the genome is cut into chunks of %d bp, as the run does not "
+            "start from reads, which would tell its enzymes.",
+            DEFAULT_CHUNK,
+        )
+
+
 def _input_files(value):
     """The list of files an input of full_pipeline gives: None, a path, or a
     list of paths."""
@@ -1666,7 +1694,7 @@ def full_pipeline(
     exclude=None,
     circular=False,
     distance_law=False,
-    enzyme=5000,
+    enzyme=None,
     filter_events=False,
     force=False,
     mapping="normal",
@@ -1730,10 +1758,14 @@ def full_pipeline(
         Extra arguments passed to `cooler balance` (default: None), which
         balances a binned cool matrix. Refused with metacool and none, but
         blank.
-    enzyme : int or str
+    enzyme : int, str or None
         The restriction enzyme, or several separated by commas (DpnII,HinfI),
         or a fragment size in bp. A metacool matrix stores the enzymes in its
-        metadata (see pairs2metacool).
+        metadata (see pairs2metacool). None, the default, infers them from
+        the first reads, as hicstuff enzyme does (hicstuff.enzyme): the log
+        holds a summary of what the reads tell, and the run's report the
+        whole of it. When none stands out, or the run does not start from
+        reads, the genome is cut into chunks of DEFAULT_CHUNK bp.
     circular : bool
         Use if the genome is circular.
     out_dir : str or None
@@ -1967,8 +1999,6 @@ def full_pipeline(
             sys.exit(1)
     input1 = ",".join(for_files)
     input2 = ",".join(rev_files) if rev_files else None
-    # sanitize enzyme
-    enzyme = str(enzyme)
     # Remember whether fragments_file has been generated during this run
     fragments_updated = False
 
@@ -2041,6 +2071,29 @@ def full_pipeline(
             for mate, files in (("for", for_files), ("rev", rev_files))
         ]
 
+    # The enzymes, when the run was given none: those its first reads tell,
+    # before the log's header, which names them. The inference logs to the
+    # console alone, and its summary to the log, once its header is written.
+    inference, given = None, enzyme is not None
+    if not given:
+        if start_stage == 0:
+            try:
+                inference = hce.infer(hce.read_sample(for_files, rev_files))
+            except ValueError as error:
+                logger.error("The enzymes of the reads cannot be inferred: %s", error)
+                sys.exit(1)
+        enzyme = inference.found if inference is not None and inference.enzymes else DEFAULT_CHUNK
+        if filter_events and enzyme == DEFAULT_CHUNK:
+            logger.error(
+                "Filtering 3C events (-f) needs a restriction enzyme: %s. Give it with -e.",
+                "none stands out in the reads"
+                if inference is not None
+                else "the run does not start from reads, which would tell it",
+            )
+            sys.exit(1)
+    # sanitize enzyme
+    enzyme = str(enzyme)
+
     # Enable file logging
     hcl.set_file_handler(log_file)
     # The logs of bwa in-process, or in mapping mode 5spm, name the aligner;
@@ -2058,6 +2111,8 @@ def full_pipeline(
         ),
         cmd=cmd,
     )
+    if not given:
+        _log_inferred(inference, enzyme)
 
     # The genome has two roles: fasta is the file its sequences are read from
     # (digestion, fragments), index the prefix of the aligner's index. What
@@ -2616,6 +2671,7 @@ def full_pipeline(
                 sample=prefix or None,
                 force=True,
                 duration_s=int((end_time - start_time).total_seconds()),
+                enzyme=inference,
             )
         except Exception as error:
             logger.error(

@@ -64,10 +64,13 @@ kinds.
   (`--enzyme DpnII,HinfI`). Any enzyme of Biopython's
   [Restriction](https://biopython.org/docs/latest/api/Bio.Restriction.html)
   module can be named.
-- With a number (`--enzyme 5000`, the default), the genome is cut into chunks
-  of that many base pairs, at least 50. For libraries that no restriction
-  enzyme made, `hicstuff pipeline --enzyme mnase` (or `dnase`) cuts it into
-  100 bp chunks.
+- With a number (`--enzyme 5000`), the genome is cut into chunks of that
+  many base pairs, at least 50. For libraries that no restriction enzyme made,
+  `hicstuff pipeline --enzyme mnase` (or `dnase`) cuts it into 100 bp chunks.
+- Without `--enzyme`, `hicstuff pipeline` infers the enzymes from the first
+  reads, as [`hicstuff enzyme`](cli.md#enzyme) does, and digests the genome
+  with them. When no enzyme stands out, or the run starts from BAM or pairs
+  files, it cuts the genome into chunks of 5000 bp.
 
 Every mate is assigned to the fragment it falls in, and the map hicstuff writes
 first has one bin per fragment. At restriction-fragment resolution, the bins

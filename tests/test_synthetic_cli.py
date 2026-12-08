@@ -30,6 +30,7 @@ COMMANDS = [
     "cutsite",
     "digest",
     "distancelaw",
+    "enzyme",
     "filter",
     "iteralign",
     "missview",

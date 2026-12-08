@@ -22,6 +22,7 @@ import hicstuff.bwamem as hbm
 import hicstuff.cutsite as hcc
 import hicstuff.digest as hcd
 import hicstuff.distance_law as hcdl
+import hicstuff.enzyme as hce
 import hicstuff.filter as hcf
 import hicstuff.hicstuff as hcs
 import hicstuff.io as hio
@@ -50,7 +51,7 @@ click.rich_click.COMMAND_GROUPS = {
         },
         {
             "name": "Processing",
-            "commands": ["digest", "filter", "pipeline"],
+            "commands": ["enzyme", "digest", "filter", "pipeline"],
         },
         {
             "name": "Matrix operations",
@@ -411,6 +412,124 @@ def digest(fasta, enzyme, outdir, size, circular, plot, figdir, force):
 
 
 # ---------------------------------------------------------------------------
+# enzyme
+# ---------------------------------------------------------------------------
+
+#: The end of the name of a FASTQ file: a mate's tag, then its extensions.
+_FASTQ_END = re.compile(r"(?:[._-]R?1(?:_001)?)?\.(?:fastq|fq)(?:\.gz|\.bz2)?$", re.IGNORECASE)
+
+
+def _library_name(path):
+    """A library's name, from the name of its FASTQ file of R1: without its
+    extensions and its mate's tag (sample_R1.fq.gz: sample)."""
+    name = os.path.basename(path)
+    return _FASTQ_END.sub("", name) or name
+
+
+def _fastq_files(value):
+    """The files of a FASTQ option: comma-separated, or None."""
+    if value is None:
+        return None
+    return [path for path in value.split(",") if path]
+
+
+def _infer(forward, reverse, read_pairs=hce.READ_PAIRS, candidates="hic", seed_size=hce.SEED_SIZE):
+    """What the first reads of forward and reverse tell of their enzymes (see
+    hicstuff.enzyme), its summary logged; a usage error for a file that is
+    not FASTQ, or holds no read."""
+    try:
+        sample = hce.read_sample(_fastq_files(forward), _fastq_files(reverse), n=read_pairs)
+    except (OSError, ValueError) as error:
+        raise click.ClickException(
+            f"The enzymes of the reads cannot be inferred: {error}"
+        ) from None
+    inference = hce.infer(sample, candidates, seed_size=seed_size)
+    hce.log_summary(inference)
+    return inference
+
+
+@cli.command("enzyme")
+@click.option(
+    "-F",
+    "--forward",
+    required=True,
+    metavar="FILE",
+    help="Forward reads (R1) FASTQ file, plain or gzipped; several, comma-separated, are read "
+    "one after the other.",
+)
+@click.option(
+    "-R",
+    "--reverse",
+    metavar="FILE",
+    help="Reverse reads (R2) FASTQ file, or files; leave it out for single-end reads.",
+)
+@click.option(
+    "-p",
+    "--prefix",
+    metavar="STR",
+    help="Prefix of the report's files, <prefix>.enzyme_report.txt, .html and _mqc.yaml "
+    "(default: the R1 file's name, without _R1 and its extensions, in the current directory).",
+)
+@click.option(
+    "-n",
+    "--reads",
+    "read_pairs",
+    default=hce.READ_PAIRS,
+    show_default=True,
+    type=click.IntRange(min=0),
+    metavar="INT",
+    help="Read pairs to read, from the start of the files; 0 reads them all.",
+)
+@click.option(
+    "-c",
+    "--candidates",
+    default="hic",
+    show_default=True,
+    metavar="STR",
+    help="The enzymes to test the reads for: hic, those of Hi-C and 3C protocols; all, every "
+    "commercial enzyme that leaves a 5' overhang inside its site; or names, comma-separated.",
+)
+@click.option(
+    "-s",
+    "--seed-size",
+    default=hce.SEED_SIZE,
+    show_default=True,
+    type=int,
+    metavar="INT",
+    help="hicstuff cutsite's seed size, for the reads it would cut.",
+)
+def enzyme(forward, reverse, prefix, read_pairs, candidates, seed_size):
+    """Infer the restriction enzymes of a Hi-C library from its first reads.
+
+    An enzyme leaves two marks in the reads of a Hi-C library: its ligation
+    junction (GATCGATC for DpnII), and reads that start at its cut site. An
+    enzyme whose marks are at least 4 times as frequent as the reads'
+    composition expects them is the library's. It writes a report,
+    <prefix>.enzyme_report.txt, .html and _mqc.yaml: the marks of each enzyme
+    tested, and the junctions of those found in the reads. It prints the
+    enzymes found, comma-separated as -e takes them, or nothing when none
+    stands out. hicstuff cutsite and hicstuff pipeline infer them so without
+    -e.
+
+    \b
+    Example — cut the reads at the junctions of the enzymes found:
+
+        hicstuff cutsite -e "$(hicstuff enzyme -F R1.fq.gz -R R2.fq.gz)" \\
+            -F R1.fq.gz -R R2.fq.gz -p cut/sample
+    """
+    try:
+        hce.candidates(candidates)
+    except ValueError as error:
+        raise click.BadParameter(str(error), param_hint="'-c' / '--candidates'") from None
+    if prefix is None:
+        prefix = _library_name(_fastq_files(forward)[0])
+    inference = _infer(forward, reverse, read_pairs, candidates, seed_size)
+    hce.write_report(inference, prefix, command=_command_line())
+    if inference.enzymes:
+        click.echo(inference.found)
+
+
+# ---------------------------------------------------------------------------
 # cutsite
 # ---------------------------------------------------------------------------
 
@@ -431,7 +550,12 @@ def digest(fasta, enzyme, outdir, size, circular, plot, figdir, force):
     help="Output prefix (suffixed with _R1.fq.gz / _R2.fq.gz, or .fq.gz with -m single).",
 )
 @click.option(
-    "-e", "--enzyme", required=True, metavar="STR", help="Comma-separated restriction enzyme(s)."
+    "-e",
+    "--enzyme",
+    metavar="STR",
+    help="Comma-separated restriction enzyme(s). Without it, those the first million read "
+    "pairs tell, as hicstuff enzyme infers them: it writes their report, "
+    "<prefix>.enzyme_report.txt, .html and _mqc.yaml, and stops when none stands out.",
 )
 @click.option(
     "-m",
@@ -473,6 +597,16 @@ def cutsite(forward, reverse, prefix, enzyme, mode, seed_size, threads):
         )
     if dirname(prefix):
         os.makedirs(dirname(prefix), exist_ok=True)
+    if enzyme is None:
+        inference = _infer(forward, reverse, seed_size=seed_size)
+        _, page, _ = hce.write_report(inference, prefix, command=_command_line(), step="cutsite")
+        if not inference.enzymes:
+            raise click.ClickException(
+                "No restriction enzyme stands out in the reads: give them with -e. "
+                f"{page} shows the marks of the enzymes tested; hicstuff enzyme -c all tests "
+                "every commercial enzyme that leaves a 5' overhang."
+            )
+        enzyme = inference.found
     logger.info("Digestion of reads with enzyme: %s, mode: %s", enzyme, mode)
     if mode == "single":
         outputs = (prefix + ".fq.gz", None)
@@ -895,10 +1029,12 @@ class _Binning(click.ParamType):
 @click.option(
     "-e",
     "--enzyme",
-    default="5000",
-    show_default=True,
+    default=None,
     metavar="{STR|INT}",
-    help="Restriction enzyme name, 'mnase'/'dnase', or chunk size in bp.",
+    help="Restriction enzyme name, or names, comma-separated; 'mnase'/'dnase'; or chunk size "
+    "in bp. Without it, those the first million read pairs tell, as hicstuff enzyme infers "
+    "them: the log holds their summary and the report their whole inference; chunks of "
+    "5000 bp when none stands out, or the run does not start from reads.",
 )
 @click.option(
     "-f",
@@ -1088,13 +1224,18 @@ def pipeline(
             --genome ref.fa R1.fq.gz R2.fq.gz
 
     \b
+    Example — infer the enzymes from the reads (without --enzyme):
+
+        hicstuff pipeline --binning 1000 --genome ref.fa R1.fq.gz R2.fq.gz
+
+    \b
     Example — read the lanes of a library as one library:
 
         hicstuff pipeline -e DpnII -g ref.fa lib1_*_R1.fq.gz lib1_*_R2.fq.gz
         hicstuff pipeline -e DpnII -g ref.fa \\
             L1_R1.fq.gz,L2_R1.fq.gz L1_R2.fq.gz,L2_R2.fq.gz
     """
-    if filter_events and enzyme.isdigit():
+    if filter_events and enzyme is not None and enzyme.isdigit():
         raise click.UsageError("Cannot filter events without specifying a restriction enzyme.")
     if matfmt is not None:
         if matrix not in (None, matfmt):
