@@ -64,6 +64,7 @@ steps on the test data of this repository.
 | Command | |
 |---|---|
 | [`pipeline`](https://koszullab.github.io/hicstuff/cli/#pipeline) | Run the whole pipeline, from reads, BAM or pairs files to a contact map |
+| [`enzyme`](https://koszullab.github.io/hicstuff/cli/#enzyme) | Infer the restriction enzymes of a library from its reads |
 | [`digest`](https://koszullab.github.io/hicstuff/cli/#digest) | Cut a genome into restriction fragments |
 | [`filter`](https://koszullab.github.io/hicstuff/cli/#filter) | Remove uncuts, loops and impossible pairs from a pairs file |
 | [`iteralign`](https://koszullab.github.io/hicstuff/cli/#iteralign) | Align reads iteratively, from 20 bases up |

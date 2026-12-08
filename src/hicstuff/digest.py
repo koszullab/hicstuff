@@ -431,6 +431,26 @@ def frag_len(
         logger.info(f"Genome digested into {nfrags} fragments with a median length of {med_len}")
 
 
+#: The bases of IUPAC's codes other than N, as a regex matches them.
+_IUPAC_CLASSES = {
+    "W": "[AT]",
+    "S": "[CG]",
+    "R": "[AG]",
+    "Y": "[CT]",
+    "K": "[GT]",
+    "M": "[AC]",
+    "B": "[CGT]",
+    "D": "[AGT]",
+    "H": "[ACT]",
+    "V": "[ACG]",
+}
+
+
+def _iupac_regex(site):
+    """A site of IUPAC's codes as a regex: N any base (.), W [AT], S [CG]…"""
+    return "".join(_IUPAC_CLASSES.get(base, "." if base == "N" else base) for base in site)
+
+
 def gen_enzyme_religation_regex(enzyme):
     """Return a regex which corresponds to all possible religation sites given a
     set of enzyme.
@@ -484,10 +504,10 @@ def gen_enzyme_religation_regex(enzyme):
     # Iterates on the two list to build all the possible HiC ligation sites.
     for give_site in give_list:
         for accept_site in accept_list:
-            # Replace "N" by "." for regex searching of the sites
-            ligation_list.append((give_site + accept_site).replace("N", "."))
+            # The bases of IUPAC's codes, for regex searching of the sites
+            ligation_list.append(_iupac_regex(give_site + accept_site))
             ligation_list.append(
-                str(Seq(give_site + accept_site).reverse_complement()).replace("N", ".")
+                _iupac_regex(str(Seq(give_site + accept_site).reverse_complement()))
             )
 
     # Build the regex for any ligation sites.

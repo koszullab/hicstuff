@@ -134,11 +134,11 @@ the truncated reads are written.
 
 Cuts the reads of a pair of FASTQ files at the ligation sites of one or more
 enzymes, and writes the new pairs to `<prefix>_R1.fq.gz` and
-`<prefix>_R2.fq.gz`, for any aligner:
+`<prefix>_R2.fq.gz`, or single-end reads to `<prefix>.fq.gz`, for any aligner:
 
 ```bash
 hicstuff cutsite --forward R1.fq.gz --reverse R2.fq.gz --prefix cut/sample \
-    --enzyme DpnII,HinfI --threads 8
+    --enzyme DpnII,HinfI --threads 4
 ```
 
 `--mode` (`-m`) chooses which pieces are paired:
@@ -148,9 +148,29 @@ hicstuff cutsite --forward R1.fq.gz --reverse R2.fq.gz --prefix cut/sample \
 | `for_vs_rev` (default) | Each piece of R1 with each piece of R2: the mode of the pipeline |
 | `all` | Every two pieces, whichever mate they come from |
 | `pile` | The pieces next to each other in the read pair |
+| `single` | None: each piece once, as a single-end read, to `<prefix>.fq.gz` |
+
+In modes `all` and `pile`, a new pair can hold two pieces of the same mate: the
+one in the other mate's place is reverse complemented, as that mate would
+have read it, so that the new pair faces as a read pair does.
 
 The two files must list the reads in the same order. Each new pair keeps the
 name of its read pair, with a number appended to tell them apart (`:00`,
 `:01`, …). `--seed-size` (`-s`, 20) is the length a piece must exceed: a read
 is only cut where the piece before the site is longer, and a shorter last piece
 is dropped.
+
+With `--mode single`, the pieces of R1, then those of R2, are written as
+sequenced (R2's are not reverse complemented), each named after its read,
+followed by its mate and its number in it: `:10` and `:11` for the two pieces
+of R1, `:20` for R2 whole. `--reverse` is then optional: without it, the reads
+of `--forward` are cut alone, as single-end reads.
+
+The FASTQ files, plain or gzipped, must hold reads of 4 lines, as sequencers
+write them. Each file is read in a thread of its own, and the new files are
+compressed at level 1, a gzip member for each 20,000 reads or read pairs, as
+a BGZF file holds blocks: every gzip reader reads them. 1M read pairs take
+about 5 s. With `--threads` (`-t`) N, N worker processes cut the reads while
+hicstuff reads them and writes theirs: about 3 s with `--threads 4` on 4
+cores. The new files are the same, byte for byte, whatever `--threads`, and
+from one run to the next.

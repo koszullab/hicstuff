@@ -1647,8 +1647,8 @@ def test_full_pipeline_metacool_matrix(prefix, matrix, tmp_path):
     of the cool matrix, one per fragment, and its contacts. The other outputs
     are those of the cool run, byte for byte, with or without a prefix.
     metacooler checks the file, which cooler reads too; its contigs are not
-    yet assigned to genomes, and the run's command is stored as the one that
-    made it."""
+    yet assigned to genomes, the run's command is stored as the one that made
+    it, and the enzyme as that of the library."""
     cool_dir = _run_from_pairs(tmp_path, "cool", mat_fmt="cool", prefix=prefix)
     cmd = "hicstuff pipeline -M metacool -S pairs"
     meta_dir = _run_from_pairs(tmp_path, "meta", mat_fmt="metacool", prefix=prefix, cmd=cmd)
@@ -1668,6 +1668,7 @@ def test_full_pipeline_metacool_matrix(prefix, matrix, tmp_path):
     assert mc.genomes.name.tolist() == ["__unbinned__"]
     assert mc.contigs.name.tolist() == ["seq1", "seq2"]
     assert mc.metadata["commands"] == [cmd]
+    assert mc.metadata["enzymes"] == ["DpnII"]
 
 
 def test_full_pipeline_metacool_matrix_excludes_contigs(tmp_path):
@@ -2067,6 +2068,30 @@ def test_binned_metacool_needs_the_contigs(tmp_path):
         hpi.pairs2metacool(
             "test_data/valid.pairs", str(tmp_path / "x.metacool"), None, None, binning=1000
         )
+
+
+@pytest.mark.parametrize(
+    "enzyme, stored",
+    [
+        ("DpnII", ["DpnII"]),
+        ("DpnII,HinfI", ["DpnII", "HinfI"]),
+        (["DpnII", "HinfI"], ["DpnII", "HinfI"]),
+        ("5000", None),
+        (5000, None),
+        ("mnase", None),
+        (None, None),
+    ],
+    ids=["one", "comma-separated", "list", "size", "size-int", "mnase", "none"],
+)
+def test_metacool_stores_the_enzymes(enzyme, stored, tmp_path):
+    """A metacool matrix stores the restriction enzymes of the library in its
+    metadata, a list of their names, for the tools that read it, as metaTOR.
+    A fragment size, mnase or dnase, which cut at no site, store none."""
+    metacool = str(tmp_path / "x.metacool")
+    hpi.pairs2metacool(
+        "test_data/valid.pairs", metacool, "test_data/fragments_list.txt", None, enzyme=enzyme
+    )
+    assert metacooler.MetaCooler(metacool).metadata.get("enzymes") == stored
 
 
 def test_full_pipeline_default_metacool_matrix_from_fastq(tmp_path, caplog, monkeypatch):

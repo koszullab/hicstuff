@@ -268,7 +268,7 @@ def test_subsample(runner, mat):
     assert result.exit_code != 0
 
 
-@pytest.mark.parametrize("mode", ["for_vs_rev", "all", "pile"])
+@pytest.mark.parametrize("mode", ["for_vs_rev", "all", "pile", "single"])
 def test_cutsite(runner, mode):
     result = runner.invoke(
         cli,

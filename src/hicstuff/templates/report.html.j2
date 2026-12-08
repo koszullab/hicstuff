@@ -2,14 +2,17 @@
     base gives the header, the overview's cards (the MultiQC columns), the
     Run section (report.run, report.commands), the Files section and the
     footer; this page adds the overview's other numbers and a section per
-    subject. Its numbers are those of report.txt (hicstuff.report). -#}
+    subject, and the enzymes a run given none inferred from its reads, as
+    the page of hicstuff enzyme shows them (enzyme_sections.html.j2). Its
+    numbers are those of report.txt (hicstuff.report). -#}
 {% extends "_report/base.html.j2" %}
 {% import "_report/macros.html.j2" as kit %}
+{% import "enzyme_sections.html.j2" as enzyme %}
 {% set p = report.pairs %}
 {% set c = report.contacts %}
 {% set m = report.matrix %}
 {% set f = report.fragments %}
-{% set nav = [("pairs", "Pairs"), ("contacts", "Contacts"), ("matrix", "Matrix"), ("fragments", "Fragments"), ("distance-law", "Distance law")] %}
+{% set nav = ([("enzyme", "Enzyme")] if report.enzyme is defined else []) + [("pairs", "Pairs"), ("contacts", "Contacts"), ("matrix", "Matrix"), ("fragments", "Fragments"), ("distance-law", "Distance law")] %}
 {% macro share(value) -%}{% if value is none %}NA{% else %}{{ kit.number(value, 2) }}%{% endif %}{%- endmacro %}
 {#- A share in the pairs' table, of what: empty for a step the run did not take. -#}
 {% macro share_of(value, of) -%}{% if value is not none %}{{ kit.number(value, 2) }}% {{ of }}{% endif %}{%- endmacro %}
@@ -26,6 +29,20 @@
 {% endblock %}
 
 {% block sections %}
+{% if report.enzyme is defined %}
+{% set e = report.enzyme %}
+<section id="enzyme" class="cx-report__section">
+  <h2>Enzyme</h2>
+  <p class="cx-report__lead">The run was given no enzyme (<code>-e</code>): it inferred them from the first reads of the library, as <code>hicstuff enzyme</code> does, and {% if e.enzymes %}cut the genome at their sites{% else %}cut the genome into chunks of {{ report.run.enzyme }} bp{% endif %}.</p>
+  {{ enzyme.verdict(e) }}
+  {{ enzyme.candidates(e, tables, columns, figures, sample) }}
+  <h3>Junctions</h3>
+  {{ enzyme.junctions(e, tables, columns, figures, sample) }}
+  <h3>Reads</h3>
+  {{ enzyme.reads(e) }}
+</section>
+{% endif %}
+
 <section id="pairs" class="cx-report__section">
   <h2>Pairs</h2>
   <p class="cx-report__lead">The reads and the pairs of the run, as its log counts them: the numbers <code>hicstuff stats</code> reads. <em>NA</em> is a step the run did not take: filtering without <code>-f</code>, the removal of PCR duplicates without <code>-D</code>.</p>

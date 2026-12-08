@@ -6,6 +6,85 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+### Breaking changes
+
+- `hicstuff pipeline` without `--enzyme` infers the restriction enzymes of the
+  library from its first million read pairs, as `hicstuff enzyme` does (see
+  Added), and cuts the genome at their sites, rather than into chunks of
+  5000 bp: it cuts those when no enzyme stands out, with a warning, or when the
+  run starts from BAM or pairs files. The log's header names the enzymes
+  inferred, its first lines say what the reads told, and the run's report holds
+  the whole inference. `-f` without `--enzyme` stops when the reads tell none.
+  In the API, `full_pipeline`'s `enzyme` is `None` by default, which infers
+  them, rather than `5000`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff cutsite` without `-e` infers the enzymes as well, writes their
+  report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`, and stops when
+  none stands out: `-e` was required. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+
+### Added
+
+- `hicstuff enzyme` infers the restriction enzymes of a Hi-C library from its
+  first reads (1M read pairs, `-n`): those whose ligation junctions
+  (`GATCGATC` for DpnII), or whose ends at the start of reads (`GATC`), are at
+  least 4 times as frequent as the reads' composition expects them, in at least
+  20 distinct sequences. It tests the enzymes of Hi-C and 3C protocols, every
+  commercial enzyme that leaves a 5' overhang (`-c all`), or those named;
+  prints those it finds, comma-separated as `-e` takes them; and writes their
+  report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`: the marks of
+  each enzyme tested, the junctions of those found, by read and along the
+  reads, those between two enzymes, the reads `hicstuff cutsite` would cut, and
+  the reads' lengths and GC. In the API, `hicstuff.enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- The report of a pipeline run that inferred its enzymes holds the inference:
+  the section `enzyme` and the tables `enzyme_candidates`, `enzyme_hybrids`,
+  `enzyme_junctions_per_read` and `enzyme_junction_positions`, and its page a
+  section Enzyme. `hicstuff report` takes them again from the run's report.
+  The report's format stays 1: a section that comes does not raise it. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff cutsite -m single` writes the pieces of the reads once each, as
+  single-end reads, to one file, `<prefix>.fq.gz`: those of R1, then those of
+  R2, as sequenced, each named after its read, followed by its mate and its
+  number in it (`<read>:10`, `<read>:11`, `<read>:20`). `-R` is optional with
+  it, to cut single-end reads. In the API, `cut_ligation_sites` takes
+  `mode="single"`, and then `fq_rev=None` and `digest_rev=None`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- A metacool map stores the restriction enzymes of `--enzyme` in its metadata,
+  as `enzymes`, a list of their names (`["DpnII", "HinfI"]` for
+  `-e DpnII,HinfI`), so that the tools that read the map, such as metaTOR, can
+  take them when not given theirs. A fragment size, `mnase` or `dnase`, which
+  cut at no site, store none. `pairs2metacool` takes `enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+
+### Changed
+
+- `hicstuff cutsite` compresses its new files at level 1 rather than 9: they
+  are about 20 % larger. It needs isal, a new dependency with wheels for every
+  platform. The new files hold a gzip member for each 20,000 reads, or read
+  pairs, as BGZF files hold blocks: they are the same, byte for byte, whatever
+  `-t`, and from one run to the next. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff cutsite` reads FASTQ files of 4-line records, as sequencers write
+  them: a file whose reads span more lines (wrapped FASTQ) is refused, with an
+  error that names the line, as are a truncated file and a read with more
+  bases than qualities. `cut_ligation_sites` refuses an unknown mode with a
+  `ValueError`; it wrote no reads. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+
+### Fixed
+
+- `hicstuff cutsite`, and `hicstuff pipeline --mapping cutsite`, find the
+  ligation junctions of an enzyme whose site holds an IUPAC code other than N,
+  such as StyI's `CCWWGG`: they searched the code as a letter, and found none.
+  ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff cutsite -m all` and `-m pile`, and `write_pair`, reverse
+  complement a piece of R1 that a new pair holds as its R2, or a piece of R2
+  held as its R1, as the other mate would have read it. They reversed its bases
+  without complementing them: it matched neither strand of the genome, and did
+  not align. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+
+### Performance
+
+- `hicstuff cutsite`, and `hicstuff pipeline --mapping cutsite`, cut the reads
+  about 60 times faster, and write the same reads: 1M read pairs in about 5 s,
+  rather than 6 min. isal decompresses each FASTQ file in a thread of its own,
+  and compresses the new reads in another. With `-t N` (`n_cpu`), N worker
+  processes cut the reads, while hicstuff reads them and writes theirs: 1M read
+  pairs in about 3 s with `-t 4` on 4 cores. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+
 ## [4.1.0] - 2026-12-01
 
 ### Breaking changes

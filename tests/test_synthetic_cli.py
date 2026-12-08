@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 from click.testing import CliRunner
 
+import hicstuff.cutsite as hcc
 import hicstuff.distance_law as hcdl
 import hicstuff.io as hio
 import hicstuff.iteralign as hci
@@ -29,6 +30,7 @@ COMMANDS = [
     "cutsite",
     "digest",
     "distancelaw",
+    "enzyme",
     "filter",
     "iteralign",
     "missview",
@@ -184,12 +186,23 @@ def test_cutsite(runner, synthetic_lib, tmp_path, mode, pairs_per_chimera):
         *("cutsite", "-F", synthetic_lib.reads1, "-R", synthetic_lib.reads2),
         *("-e", "DpnII", "-m", mode, "-p", prefix, "-t", "2"),
     )
-    reads = {}
+    reads, seqs = {}, {}
     for mate in ("R1", "R2"):
         with gzip.open(f"{prefix}_{mate}.fq.gz", "rt") as handle:
-            reads[mate] = handle.read().splitlines()[::4]
+            lines = handle.read().splitlines()
+        reads[mate], seqs[mate] = lines[::4], lines[1::4]
     assert reads["R1"] == reads["R2"]
     truth = synthetic_lib.truth
+    # Each read lies on a strand of the genome, but the junk of unmapped pairs
+    chroms = list(synthetic_lib.chroms.values())
+    genome = "|".join(chroms + [syn.revcomp(chrom) for chrom in chroms])
+    junk = {
+        f"@{name}:{number}"
+        for name in truth.read_id[truth.kind == "unmapped"]
+        for number in ("00", "01")
+    }
+    for mate in ("R1", "R2"):
+        assert all(seq in genome for read, seq in zip(reads[mate], seqs[mate]) if read not in junk)
     n_chimeric = int(truth.chimeric.sum())
     assert len(reads["R1"]) == len(truth) + (pairs_per_chimera - 1) * n_chimeric
     names = pd.Series(reads["R1"]).str.extract(r"^@(sim\d+):(\d+)$")
@@ -197,6 +210,77 @@ def test_cutsite(runner, synthetic_lib, tmp_path, mode, pairs_per_chimera):
         set(names[0][names[1] != "01"]) if mode != "for_vs_rev" else set(names[0][names[1] != "00"])
     )
     assert cut == set(truth.read_id[truth.chimeric])
+
+
+@pytest.mark.parametrize("paired", [True, False], ids=["paired", "R1-only"])
+def test_cutsite_single(runner, synthetic_lib, tmp_path, paired):
+    """-m single writes each piece once, as a single-end read, to one file: the
+    two pieces of each chimeric R1, and the other reads whole; -R is optional."""
+    prefix = tmp_path / "sub" / "cut"
+    r2 = ("-R", synthetic_lib.reads2) if paired else ()
+    invoke(
+        runner,
+        "cutsite",
+        "-F",
+        synthetic_lib.reads1,
+        *r2,
+        "-e",
+        "DpnII",
+        "-m",
+        "single",
+        "-p",
+        prefix,
+    )
+    assert [path.name for path in prefix.parent.iterdir()] == ["cut.fq.gz"]
+    with gzip.open(f"{prefix}.fq.gz", "rt") as handle:
+        lines = handle.read().splitlines()
+    names = pd.Series(lines[::4]).str.extract(r"^@(sim\d+):([12])(\d)$")
+    assert names.notna().all().all()
+    truth = synthetic_lib.truth
+    chimeric = set(truth.read_id[truth.chimeric])
+    assert set(names[0][names[2] == "1"]) == chimeric
+    assert names[1].value_counts().to_dict() == (
+        {"1": len(truth) + len(chimeric), "2": len(truth)}
+        if paired
+        else {"1": len(truth) + len(chimeric)}
+    )
+    # Each read lies on a strand of the genome, as sequenced, but the junk of
+    # unmapped pairs
+    chroms = list(synthetic_lib.chroms.values())
+    genome = "|".join(chroms + [syn.revcomp(chrom) for chrom in chroms])
+    junk = set(truth.read_id[truth.kind == "unmapped"])
+    assert all(
+        seq in genome
+        for (name, mate), seq in zip(names[[0, 1]].itertuples(index=False), lines[1::4])
+        if not (name in junk and mate == "1")
+    )
+
+
+@pytest.mark.parametrize("mode", ["for_vs_rev", "single"])
+def test_cutsite_same_files_whatever_threads(runner, synthetic_lib, tmp_path, monkeypatch, mode):
+    """-t 3 cuts the reads in 3 worker processes, a chunk of 1000 read pairs at
+    a time here, and writes the same files, byte for byte, as -t 1."""
+    monkeypatch.setattr(hcc, "_BATCH", 1000)
+    files = {}
+    for threads in ("1", "3"):
+        prefix = tmp_path / threads / "cut"
+        invoke(
+            runner,
+            *("cutsite", "-F", synthetic_lib.reads1, "-R", synthetic_lib.reads2),
+            *("-e", "DpnII", "-m", mode, "-p", prefix, "-t", threads),
+        )
+        files[threads] = {path.name: path.read_bytes() for path in prefix.parent.iterdir()}
+    assert files["1"] == files["3"]
+    assert len(files["1"]) == (1 if mode == "single" else 2)
+
+
+def test_cutsite_needs_r2_but_with_single(runner, synthetic_lib, tmp_path):
+    result = invoke(
+        runner,
+        *("cutsite", "-F", synthetic_lib.reads1, "-e", "DpnII", "-p", tmp_path / "x"),
+        exit_code=2,
+    )
+    assert "Missing option '-R' / '--reverse': only -m single" in text(result)
 
 
 def test_cutsite_rejects_unknown_mode(runner, synthetic_lib, tmp_path):
@@ -427,7 +511,8 @@ def test_pipeline_matrix_option_with_another_former_name(runner, tmp_path):
 
 def test_pipeline_metacool_matrix(runner, tmp_path):
     """-M metacool writes a metacool matrix, without the contigs of --exclude,
-    and stores the command line of the run, as its log records it."""
+    and stores the command line of the run, as its log records it, and the
+    enzyme of -e."""
     out_dir = tmp_path / "out"
     args = [*_WITHOUT_MATRIX, "-M", "metacool", "-E", "seq2", "-o", out_dir]
     invoke(runner, *args, "test_data/valid.pairs")
@@ -438,6 +523,7 @@ def test_pipeline_metacool_matrix(runner, tmp_path):
     assert mc.metadata["commands"] == [cmd.split("## cmd: ", 1)[1]]
     # CliRunner names the program after the function: cli
     assert mc.metadata["commands"][0].startswith("cli pipeline -S pairs -e DpnII")
+    assert mc.metadata["enzymes"] == ["DpnII"]
 
 
 def test_pipeline_command(runner, synthetic_lib, final_pairs, tmp_path, monkeypatch):
