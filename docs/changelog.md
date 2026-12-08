@@ -18,7 +18,7 @@ follow [semantic versioning](https://semver.org).
   inference, its `enzyme` those the run cut the genome with. `-f` without
   `--enzyme` stops when the reads tell none.
   In the API, `full_pipeline`'s `enzyme` is `None` by default, which infers
-  them, rather than `5000`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+  them, rather than `5000`. ([#148](https://github.com/koszullab/hicstuff/pull/148), [#149](https://github.com/koszullab/hicstuff/pull/149))
 - `hicstuff cutsite` without `-e` infers the enzymes as well, writes their
   report, `<prefix>.enzyme_report.txt`, `.html` and `_mqc.yaml`, and stops when
   none stands out: `-e` was required. ([#148](https://github.com/koszullab/hicstuff/pull/148))
@@ -38,7 +38,7 @@ follow [semantic versioning](https://semver.org).
   and `_mqc.yaml`: the marks of each enzyme tested, the junctions of those
   found, by read and along the reads, those between two enzymes, the reads
   `hicstuff cutsite` would cut, and the reads' lengths and GC. In the API,
-  `hicstuff.enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+  `hicstuff.enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148), [#149](https://github.com/koszullab/hicstuff/pull/149))
 - The report of a pipeline run that inferred its enzymes holds the inference:
   the section `enzyme` and the tables `enzyme_candidates`, `enzyme_hybrids`,
   `enzyme_junctions_per_read` and `enzyme_junction_positions`, and its page a
