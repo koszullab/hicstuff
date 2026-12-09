@@ -1126,10 +1126,7 @@ class _Binning(click.ParamType):
 @click.option(
     "--no-sequences",
     is_flag=True,
-    help="Store the md5 of each contig of a metacool matrix alone, not its bases. By default, a "
-    "metacool matrix stores the sequences of its contigs, read from the genome, a quarter of a "
-    "byte per base, so that metaTOR and metacooler read them without the genome. Refused with "
-    "the other formats, which store none.",
+    help="Store only the md5s of the contigs in a metacool matrix, not their sequences.",
 )
 @click.option("-n", "--no-cleanup", is_flag=True, help="Keep intermediary files.")
 @click.option(
