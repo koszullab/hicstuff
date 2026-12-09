@@ -55,6 +55,20 @@ follow [semantic versioning](https://semver.org).
   `-e DpnII,HinfI`), so that the tools that read the map, such as metaTOR, can
   take them when not given theirs. A fragment size, `mnase` or `dnase`, which
   cut at no site, store none. `pairs2metacool` takes `enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff pipeline -M metacool` (and the default metacool map, from 50,000
+  contigs) stores the sequences of the contigs of the map, read from the
+  genome, as metacooler stores them: their bases as the genome has them, a
+  quarter of a byte per base (44 MB for a metagenome of 174 Mbp), and the md5
+  of each; the contigs of the map alone, not those `--size` and `--exclude`
+  leave out. metaTOR and metacooler then read them without the genome:
+  `metator pipeline MAP.metacool` needs no `--assembly`. `--no-sequences`
+  stores the md5 of each contig alone, which names the genome without
+  holding it; it is refused with the other formats, which store none. A
+  genome whose contigs have other lengths than in the map leaves the map
+  without them, with a warning. In the API, `full_pipeline` takes
+  `sequences` and `pairs2metacool` takes `fasta`, `sequences` and `tmp_dir`.
+  hicstuff needs the metacooler that stores them: its branch
+  `js/include-fasta-metacooler`, until it is released.
 
 ### Changed
 

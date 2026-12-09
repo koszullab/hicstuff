@@ -2094,6 +2094,57 @@ def test_metacool_stores_the_enzymes(enzyme, stored, tmp_path):
     assert metacooler.MetaCooler(metacool).metadata.get("enzymes") == stored
 
 
+def test_metacool_stores_the_sequences_of_its_contigs(tmp_path, caplog):
+    """Given the genome, plain or compressed, a metacool matrix stores the
+    bases of its contigs, as the genome has them (case too), or with
+    sequences False the md5 of each alone; without it, none. A genome whose
+    contigs have other lengths leaves the matrix without them, with a
+    warning."""
+    genome = {}
+    for block in open("test_data/genome/seq.fa").read().split(">")[1:]:
+        head, _, body = block.partition("\n")
+        genome[head.split()[0]] = "".join(body.split())
+    for fasta in ("test_data/genome/seq.fa", "test_data/genome/seq.fa.gz"):
+        metacool = str(tmp_path / f"{os.path.basename(fasta)}.metacool")
+        scratch = tmp_path / "scratch"
+        hpi.pairs2metacool(
+            "test_data/valid.pairs",
+            metacool,
+            "test_data/fragments_list.txt",
+            None,
+            fasta=fasta,
+            tmp_dir=str(scratch),
+        )
+        assert metacooler.MetaCooler(metacool).sequences.fetch() == genome
+    metacool = str(tmp_path / "md5.metacool")
+    hpi.pairs2metacool(
+        "test_data/valid.pairs",
+        metacool,
+        "test_data/fragments_list.txt",
+        None,
+        fasta="test_data/genome/seq.fa",
+        sequences=False,
+    )
+    sequences = metacooler.MetaCooler(metacool).sequences
+    assert not sequences.has_bases and len(sequences) == len(genome)
+    metacool = str(tmp_path / "none.metacool")
+    hpi.pairs2metacool("test_data/valid.pairs", metacool, "test_data/fragments_list.txt", None)
+    assert metacooler.MetaCooler(metacool).sequences is None
+    other = tmp_path / "other.fa"
+    other.write_text("".join(f">{name}\n{bases[:-1]}\n" for name, bases in genome.items()))
+    metacool = str(tmp_path / "other.metacool")
+    with caplog.at_level(logging.WARNING, logger="metacooler"):
+        hpi.pairs2metacool(
+            "test_data/valid.pairs",
+            metacool,
+            "test_data/fragments_list.txt",
+            None,
+            fasta=str(other),
+        )
+    assert metacooler.MetaCooler(metacool).sequences is None
+    assert "The sequences of the contigs are not stored in the map" in caplog.text
+
+
 def test_full_pipeline_default_metacool_matrix_from_fastq(tmp_path, caplog, monkeypatch):
     """A run from FASTQ files that writes the default metacool matrix ends
     with the statistics of the run: metacooler's log, in the run's, does not
@@ -2117,3 +2168,8 @@ def test_full_pipeline_default_metacool_matrix_from_fastq(tmp_path, caplog, monk
     stats = hcs.get_pipeline_stats(str(log))
     contacts = _contacts(out_dir / "abs_fragments_contacts_weighted.metacool")
     assert sum(contacts.values()) == stats["Final contacts"]
+    # The sequences of its contigs, from the genome.
+    sequences = metacooler.MetaCooler(
+        str(out_dir / "abs_fragments_contacts_weighted.metacool")
+    ).sequences
+    assert sequences.has_bases and "Stored the sequences of 2 contig(s)" in log_text

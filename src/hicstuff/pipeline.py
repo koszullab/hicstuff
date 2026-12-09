@@ -1116,11 +1116,19 @@ def pairs2metacool(
     binning=0,
     info_contigs=None,
     enzyme=None,
+    fasta=None,
+    sequences=True,
+    tmp_dir=None,
 ):
     """
     Make a metacool file from the pairs file, with one bin per fragment, or
     the bins of binning, with `metacooler create pairs`, through its Python
     function ``metacooler.from_pairs``. See: https://pypi.org/project/metacooler/.
+
+    Given the genome, the file stores the sequences of its contigs, those of
+    the matrix alone, as metacooler stores them (its ``/sequences``: their
+    bases, a quarter of a byte per base, and the md5 of each), so that the
+    tools that read it, as metaTOR, need not the genome beside it.
 
     The pairs are binned from their positions, as for a cool matrix: a binned
     metacool matrix holds the contacts that ``cooler cload pairs`` counts in
@@ -1162,6 +1170,19 @@ def pairs2metacool(
         in the file's metadata as ``enzymes``, a list of names, so that the
         tools that read the file, as metaTOR, can find them there. A fragment
         size, mnase or dnase, which cut at no site, or None store none.
+    fasta : str or None
+        Path to the genome, FASTA, plain or compressed with gzip, whose
+        sequences of the contigs of the matrix the file stores. None stores
+        none.
+    sequences : bool
+        With fasta, store the bases of the contigs; False stores the md5 of
+        each alone (``metacooler create pairs --no-sequences``), which names
+        the genome without holding it. A genome whose sequences cannot be
+        stored (a contig of another length than in the matrix) leaves the
+        file without them, with a warning: the matrix is the same.
+    tmp_dir : str or None
+        Where metacooler copies a compressed genome, plain, as it reads it;
+        None: the system's temporary directory.
     """
     if _binned(binning):
         if info_contigs is None:
@@ -1189,6 +1210,9 @@ def pairs2metacool(
         ps=False,
         nproc=threads,
         metadata=metadata or None,
+        fasta=fasta,
+        sequences=sequences,
+        temp_dir=tmp_dir,
     )
 
 
@@ -1738,6 +1762,7 @@ def full_pipeline(
     aligner_backend=None,
     cmd=None,
     report=True,
+    sequences=True,
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -1890,6 +1915,12 @@ def full_pipeline(
         <prefix>.report.html, or hicstuff.report.* without a prefix (see
         hicstuff.report). An existing report is refused when the run starts,
         as its other outputs are, unless force is set.
+    sequences : bool
+        Whether a metacool matrix stores the bases of the contigs of its
+        matrix, read from the genome (see pairs2metacool), so that metaTOR
+        and metacooler read them without the genome; False stores the md5 of
+        each alone, which names the genome without holding it. Unused with
+        the other formats.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -2567,6 +2598,9 @@ def full_pipeline(
             binning=binning,
             info_contigs=info_contigs,
             enzyme=enzyme,
+            fasta=fasta,
+            sequences=sequences,
+            tmp_dir=tmp_dir,
         )
     elif mat_fmt == "cool":
         # Name matrix file in .cool

@@ -95,6 +95,7 @@ click.rich_click.OPTION_GROUPS = {
                 "--exclude",
                 "--force",
                 "--matrix",
+                "--no-sequences",
                 "--no-cleanup",
                 "--outdir",
                 "--quality-min",
@@ -1122,6 +1123,14 @@ class _Binning(click.ParamType):
 # The former name of --matrix, which still works, and which the help no longer
 # shows.
 @click.option("--matfmt", default=None, hidden=True, type=click.Choice(hpi.MATRIX_FORMATS))
+@click.option(
+    "--no-sequences",
+    is_flag=True,
+    help="Store the md5 of each contig of a metacool matrix alone, not its bases. By default, a "
+    "metacool matrix stores the sequences of its contigs, read from the genome, a quarter of a "
+    "byte per base, so that metaTOR and metacooler read them without the genome. Refused with "
+    "the other formats, which store none.",
+)
 @click.option("-n", "--no-cleanup", is_flag=True, help="Keep intermediary files.")
 @click.option(
     "-o",
@@ -1198,6 +1207,7 @@ def pipeline(
     mapping,
     matrix,
     matfmt,
+    no_sequences,
     no_cleanup,
     outdir,
     plot,
@@ -1270,6 +1280,14 @@ def pipeline(
         )
     if matrix in ("cool", None) and isinstance(binning, str) and zoomify:
         raise click.UsageError(hpi._zoomify_refused_message(binning, "--zoomify"))
+    # The sequences of the contigs are stored in a metacool matrix alone: the
+    # default matrix is one from MANY_CONTIGS contigs, and a cool one, which
+    # stores none, below.
+    if no_sequences and matrix not in (None, "metacool"):
+        raise click.UsageError(
+            f"--no-sequences is an option of the metacool matrix, which stores the sequences of "
+            f"its contigs: --matrix {matrix} stores none."
+        )
     if enzyme in ("mnase", "dnase"):
         logger.info("Enzyme is '%s', setting chunk size to 100 bp.", enzyme)
         enzyme = "100"
@@ -1312,6 +1330,7 @@ def pipeline(
             skip_count=skip_count,
             aligner_backend=aligner_backend,
             cmd=_command_line(),
+            sequences=not no_sequences,
         )
     except hpi.DefaultMatrixError as error:
         # Found once the genome is read: the default matrix, metacool from

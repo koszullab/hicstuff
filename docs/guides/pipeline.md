@@ -224,7 +224,10 @@ explains how the thresholds are chosen, and how to check them.
   reads them. It is neither zoomified nor balanced: `-z true` and
   `--balancing-args`, options of the cool map, are refused with it, but for
   blank values, and `--zoomify` left to its default is ignored. `--exclude`
-  leaves contigs out of it, as out of the cool map.
+  leaves contigs out of it, as out of the cool map. It stores the sequences of
+  its contigs, from the genome, so that metaTOR and metacooler read them
+  without it; `--no-sequences` stores the md5 of each alone (see
+  [metacool](../formats.md#metacool)).
 - **`graal`**: instaGRAAL's sparse matrix, one row and column per fragment;
   with `fragments_list.txt` and `info_contigs.txt`, it is what instaGRAAL
   reads.

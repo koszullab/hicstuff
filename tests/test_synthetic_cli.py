@@ -1,9 +1,11 @@
 """Command-line tests on the synthetic library (via click's CliRunner)."""
 
 import gzip
+import hashlib
 import re
 import shlex
 import shutil
+from pathlib import Path
 
 import cooler
 import metacooler
@@ -509,21 +511,56 @@ def test_pipeline_matrix_option_with_another_former_name(runner, tmp_path):
     assert not out_dir.exists()
 
 
+def _genome_records(path):
+    """The bases of each record of a FASTA file, by name, as they are."""
+    records = {}
+    for block in Path(path).read_text().split(">")[1:]:
+        head, _, body = block.partition("\n")
+        records[head.split()[0]] = "".join(body.split())
+    return records
+
+
 def test_pipeline_metacool_matrix(runner, tmp_path):
     """-M metacool writes a metacool matrix, without the contigs of --exclude,
-    and stores the command line of the run, as its log records it, and the
-    enzyme of -e."""
+    and stores the command line of the run, as its log records it, the
+    enzyme of -e, and the bases of its contigs, as the genome has them."""
     out_dir = tmp_path / "out"
     args = [*_WITHOUT_MATRIX, "-M", "metacool", "-E", "seq2", "-o", out_dir]
     invoke(runner, *args, "test_data/valid.pairs")
     mc = metacooler.MetaCooler(str(out_dir / "abs_fragments_contacts_weighted.metacool"))
     assert mc.contigs.name.tolist() == ["seq1"]
+    # The contigs of the matrix alone: seq2 is left out.
+    genome = _genome_records("test_data/genome/seq.fa")
+    assert mc.sequences.has_bases
+    assert mc.sequences.fetch() == {"seq1": genome["seq1"]}
     (log,) = out_dir.glob("hicstuff_*.log")
     (cmd,) = [line for line in log.read_text().splitlines() if "## cmd: " in line]
     assert mc.metadata["commands"] == [cmd.split("## cmd: ", 1)[1]]
     # CliRunner names the program after the function: cli
     assert mc.metadata["commands"][0].startswith("cli pipeline -S pairs -e DpnII")
     assert mc.metadata["enzymes"] == ["DpnII"]
+
+
+def test_pipeline_metacool_matrix_without_sequences(runner, tmp_path):
+    """--no-sequences: the metacool matrix stores the md5 of each of its
+    contigs alone, not their bases; it is refused, before the run starts,
+    with the formats that store no sequences."""
+    out_dir = tmp_path / "out"
+    args = [*_WITHOUT_MATRIX, "-M", "metacool", "--no-sequences", "-o", out_dir]
+    invoke(runner, *args, "test_data/valid.pairs")
+    mc = metacooler.MetaCooler(str(out_dir / "abs_fragments_contacts_weighted.metacool"))
+    assert not mc.sequences.has_bases
+    genome = _genome_records("test_data/genome/seq.fa")
+    md5 = dict(zip(mc.sequences.contigs["contig"], mc.sequences.contigs["md5"], strict=True))
+    assert md5 == {
+        name: hashlib.md5(bases.upper().encode()).hexdigest() for name, bases in genome.items()
+    }
+    refused = tmp_path / "refused"
+    for matrix in ("cool", "none"):
+        args = [*_WITHOUT_MATRIX, "-M", matrix, "--no-sequences", "-o", refused]
+        result = invoke(runner, *args, "test_data/valid.pairs", exit_code=2)
+        assert f"--matrix {matrix} stores none." in text(result)
+        assert not refused.exists()
 
 
 def test_pipeline_command(runner, synthetic_lib, final_pairs, tmp_path, monkeypatch):

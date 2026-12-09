@@ -113,6 +113,14 @@ exclude = [
     "/docs/images",
 ]
 
+[tool.uv.sources]
+# hicstuff pipeline -M metacool stores the sequences of the contigs in the map
+# (metacooler.from_pairs with fasta, sequences and temp_dir), which no release
+# of metacooler has yet: its branch js/include-fasta-metacooler does, until the
+# release that brings them, when it becomes the floor of metacooler above and
+# this entry goes.
+metacooler = { git = "https://github.com/js2264/metacooler", branch = "js/include-fasta-metacooler" }
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
