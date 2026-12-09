@@ -68,7 +68,9 @@ follow [semantic versioning](https://semver.org).
   without them, with a warning. In the API, `full_pipeline` takes
   `sequences` and `pairs2metacool` takes `fasta`, `sequences` and `tmp_dir`.
   hicstuff needs the metacooler that stores them: its branch
-  `js/include-fasta-metacooler`, until it is released.
+  `js/include-fasta-metacooler`
+  ([js2264/metacooler#51](https://github.com/js2264/metacooler/pull/51)), until
+  it is released. ([#150](https://github.com/koszullab/hicstuff/pull/150))
 
 ### Changed
 
