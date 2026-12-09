@@ -2062,7 +2062,7 @@ wheels = [
 [[package]]
 name = "metacooler"
 version = "0.6.0"
-source = { git = "https://github.com/js2264/metacooler?branch=js%2Finclude-fasta-metacooler#3e9bda2284c000b16fa03872b43d9fdde6cd64f3" }
+source = { git = "https://github.com/js2264/metacooler?branch=js%2Finclude-fasta-metacooler#252998fbd29511b601b1dc74d00ec45d888b8c87" }
 dependencies = [
     { name = "click" },
     { name = "cooler" },
