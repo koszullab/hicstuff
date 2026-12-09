@@ -131,7 +131,9 @@ it. It is neither zoomified nor balanced.
 - It stores the sequences of its contigs, read from the genome (metacooler's
   `/sequences` group): the bases of each contig of the map, as the genome has
   them (case, N and other symbols too), packed four to a byte, and the md5 of
-  each; not those of the contigs that `--size` and `--exclude` leave out. The
+  each; not those of the contigs that `--size` and `--exclude` leave out. From
+  an aligner's index without its FASTA file (`--genome` the prefix of a bwa or
+  bowtie2 index), they are the bases that the index gives, in upper case. The
   tools that read the file, such as metaTOR (`metator pipeline MAP.metacool`,
   without `--assembly`) and `metacooler fasta`, read them without the genome;
   `metacooler sequences export` writes them as one FASTA or `.2bit` file.
