@@ -802,10 +802,25 @@ def _default_metacool_message(n_contigs, options, matrix_cool="the matrix format
     )
 
 
+def _default_cool_message(
+    n_contigs, option="sequences=False", matrix_metacool="the matrix format metacool"
+):
+    """Why sequences False, an option of the metacool matrix, is refused with
+    the default matrix, cool below MANY_CONTIGS contigs, the option and the
+    metacool matrix format named as the caller names them."""
+    return (
+        f"{n_contigs:,} contigs in the matrix: its default format is cool, which stores no "
+        f"sequences: {option} is an option of the metacool matrix. Give {matrix_metacool} "
+        f"to write the metacool matrix, or leave {option} out."
+    )
+
+
 class DefaultMatrixError(ValueError):
     """
-    Options of the cool matrix, given with the default matrix format when it
-    is metacool, from MANY_CONTIGS contigs.
+    Options of one matrix format, given with the default matrix format when
+    it is the other: options of the cool matrix when it is metacool, from
+    MANY_CONTIGS contigs, or sequences False, an option of the metacool
+    matrix, when it is cool, below.
 
     Attributes
     ----------
@@ -813,12 +828,19 @@ class DefaultMatrixError(ValueError):
         The number of contigs of the matrix.
     options : list of str
         The names of the refused options, as full_pipeline takes them.
+    mat_fmt : str
+        The default format: "metacool" or "cool".
     """
 
-    def __init__(self, n_contigs, options):
+    def __init__(self, n_contigs, options, mat_fmt="metacool"):
         self.n_contigs = n_contigs
         self.options = list(options)
-        super().__init__(_default_metacool_message(n_contigs, self.options))
+        self.mat_fmt = mat_fmt
+        super().__init__(
+            _default_metacool_message(n_contigs, self.options)
+            if mat_fmt == "metacool"
+            else _default_cool_message(n_contigs)
+        )
 
 
 def filter_pcr_dup(pairs_idx_file, filtered_file):
@@ -1920,7 +1942,9 @@ def full_pipeline(
         matrix, read from the genome (see pairs2metacool), so that metaTOR
         and metacooler read them without the genome; False stores the md5 of
         each alone, which names the genome without holding it. Unused with
-        the other formats.
+        the other formats given; with the default format, False raises
+        DefaultMatrixError when it is cool, which stores no sequences, once
+        the genome is read, before the reads are aligned.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -2217,13 +2241,18 @@ def full_pipeline(
             logger.error("Sequence identifiers contain spaces. Please clean the input genome.")
     # The default matrix: metacool from MANY_CONTIGS contigs, binned or not;
     # cool otherwise. The options of the cool matrix that metacool refuses are
-    # refused with it.
+    # refused with it, and sequences False, which only the metacool matrix
+    # takes, with the cool matrix, which stores no sequences.
     default_fmt = mat_fmt is None
     if default_fmt:
         mat_fmt = "metacool" if n_contigs >= MANY_CONTIGS else "cool"
         cool_only = _cool_only_options(mat_fmt, binning, zoomify, balancing_args, exclude)
         if cool_only:
             error = DefaultMatrixError(n_contigs, cool_only)
+            logger.error(str(error))
+            raise error
+        if mat_fmt == "cool" and not sequences:
+            error = DefaultMatrixError(n_contigs, ["sequences"], "cool")
             logger.error(str(error))
             raise error
     if bins_file and mat_fmt in ("cool", "metacool"):

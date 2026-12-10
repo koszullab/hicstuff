@@ -2008,6 +2008,32 @@ def test_full_pipeline_refuses_cool_options_with_the_default_metacool(
     assert _outputs(tmp_path / "run") == {}
 
 
+def test_full_pipeline_refuses_no_sequences_with_the_default_cool(tmp_path, caplog):
+    """Below MANY_CONTIGS contigs, the default matrix is cool, which stores no
+    sequences: sequences False, an option of the metacool matrix, is refused
+    with it, as the cool matrix's options are with the default metacool,
+    once the genome is read, before the pairs are."""
+    with pytest.raises(hpi.DefaultMatrixError) as raised:
+        _run_from_pairs(tmp_path, "run", sequences=False)
+    error = raised.value
+    assert (error.n_contigs, error.options, error.mat_fmt) == (2, ["sequences"], "cool")
+    message = hpi._default_cool_message(2)
+    assert (
+        str(error)
+        == message
+        == (
+            "2 contigs in the matrix: its default format is cool, which stores no sequences: "
+            "sequences=False is an option of the metacool matrix. Give the matrix format "
+            "metacool to write the metacool matrix, or leave sequences=False out."
+        )
+    )
+    assert ("ERROR", message) in [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert _outputs(tmp_path / "run") == {}
+    # Given, the cool matrix takes it, unused, as the other formats do.
+    _run_from_pairs(tmp_path, "cool", mat_fmt="cool", sequences=False)
+    assert (tmp_path / "cool" / "abs_fragments_contacts_weighted.cool").is_file()
+
+
 def test_full_pipeline_warns_of_a_slow_binned_cool_matrix(tmp_path, caplog, monkeypatch):
     """The warning of a slow cool matrix says that the metacool matrix would
     have the same bins, neither zoomified nor balanced."""

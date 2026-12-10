@@ -1279,7 +1279,7 @@ def pipeline(
         raise click.UsageError(hpi._zoomify_refused_message(binning, "--zoomify"))
     # The sequences of the contigs are stored in a metacool matrix alone: the
     # default matrix is one from MANY_CONTIGS contigs, and a cool one, which
-    # stores none, below.
+    # stores none, below (refused by the pipeline once the genome is read).
     if no_sequences and matrix not in (None, "metacool"):
         raise click.UsageError(
             f"--no-sequences is an option of the metacool matrix, which stores the sequences of "
@@ -1331,7 +1331,12 @@ def pipeline(
         )
     except hpi.DefaultMatrixError as error:
         # Found once the genome is read: the default matrix, metacool from
-        # MANY_CONTIGS contigs, given options of the cool matrix
+        # MANY_CONTIGS contigs, given options of the cool matrix, or cool,
+        # below, given --no-sequences, an option of the metacool matrix
+        if error.mat_fmt == "cool":
+            raise click.UsageError(
+                hpi._default_cool_message(error.n_contigs, "--no-sequences", "--matrix metacool")
+            ) from None
         options = [_COOL_OPTIONS[name] for name in error.options]
         raise click.UsageError(
             hpi._default_metacool_message(error.n_contigs, options, "--matrix cool")

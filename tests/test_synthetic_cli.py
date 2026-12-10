@@ -563,6 +563,31 @@ def test_pipeline_metacool_matrix_without_sequences(runner, tmp_path):
         assert not refused.exists()
 
 
+def test_pipeline_refuses_no_sequences_with_the_default_cool(runner, tmp_path):
+    """Below MANY_CONTIGS contigs, the default matrix is cool, which stores no
+    sequences: --no-sequences is a usage error, once the genome is read, that
+    says to give --matrix metacool, as it is with -M cool."""
+    out_dir = tmp_path / "out"
+    args = [*_WITHOUT_MATRIX, "--no-sequences", "-o", out_dir, "test_data/valid.pairs"]
+    result = invoke(runner, *args, exit_code=2)
+    assert (
+        "2 contigs in the matrix: its default format is cool, which stores no sequences: "
+        "--no-sequences is an option of the metacool matrix. Give --matrix metacool to write "
+        "the metacool matrix, or leave --no-sequences out."
+    ) in text(result)
+    assert not [path for path in out_dir.iterdir() if path.is_file() and path.suffix != ".log"]
+
+
+def test_pipeline_default_metacool_matrix_without_sequences(runner, tmp_path, monkeypatch):
+    """From MANY_CONTIGS contigs, the default matrix is metacool, which takes
+    --no-sequences."""
+    monkeypatch.setattr(hpi, "MANY_CONTIGS", 2)
+    out_dir = tmp_path / "out"
+    invoke(runner, *_WITHOUT_MATRIX, "--no-sequences", "-o", out_dir, "test_data/valid.pairs")
+    mc = metacooler.MetaCooler(str(out_dir / "abs_fragments_contacts_weighted.metacool"))
+    assert not mc.sequences.has_bases
+
+
 def test_pipeline_command(runner, synthetic_lib, final_pairs, tmp_path, monkeypatch):
     inputs = tmp_path / "inputs"
     inputs.mkdir()
