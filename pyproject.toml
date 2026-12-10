@@ -38,8 +38,11 @@ classifiers = [
 # Every runtime dependency has a floor, and every floor a reason, the oldest
 # version the bounds job passes with (CONVENTIONS.md § 3).
 dependencies = [
-    "metacooler>=0.4.0",
-    # metacooler 0.4.0's own floors: no older version installs beside it.
+    # metacooler.from_pairs with fasta, sequences and temp_dir, which
+    # hicstuff pipeline -M metacool calls to store the sequences of the
+    # contigs in the map, came in 0.7.0.
+    "metacooler>=0.7.0",
+    # metacooler 0.7.0's own floors: no older version installs beside it.
     "click>=8.1",
     "cooler>=0.10",
     "matplotlib>=3.7",

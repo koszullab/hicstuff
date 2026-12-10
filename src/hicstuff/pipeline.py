@@ -802,10 +802,25 @@ def _default_metacool_message(n_contigs, options, matrix_cool="the matrix format
     )
 
 
+def _default_cool_message(
+    n_contigs, option="sequences=False", matrix_metacool="the matrix format metacool"
+):
+    """Why sequences False, an option of the metacool matrix, is refused with
+    the default matrix, cool below MANY_CONTIGS contigs, the option and the
+    metacool matrix format named as the caller names them."""
+    return (
+        f"{n_contigs:,} contigs in the matrix: its default format is cool, which stores no "
+        f"sequences: {option} is an option of the metacool matrix. Give {matrix_metacool} "
+        f"to write the metacool matrix, or leave {option} out."
+    )
+
+
 class DefaultMatrixError(ValueError):
     """
-    Options of the cool matrix, given with the default matrix format when it
-    is metacool, from MANY_CONTIGS contigs.
+    Options of one matrix format, given with the default matrix format when
+    it is the other: options of the cool matrix when it is metacool, from
+    MANY_CONTIGS contigs, or sequences False, an option of the metacool
+    matrix, when it is cool, below.
 
     Attributes
     ----------
@@ -813,12 +828,19 @@ class DefaultMatrixError(ValueError):
         The number of contigs of the matrix.
     options : list of str
         The names of the refused options, as full_pipeline takes them.
+    mat_fmt : str
+        The default format: "metacool" or "cool".
     """
 
-    def __init__(self, n_contigs, options):
+    def __init__(self, n_contigs, options, mat_fmt="metacool"):
         self.n_contigs = n_contigs
         self.options = list(options)
-        super().__init__(_default_metacool_message(n_contigs, self.options))
+        self.mat_fmt = mat_fmt
+        super().__init__(
+            _default_metacool_message(n_contigs, self.options)
+            if mat_fmt == "metacool"
+            else _default_cool_message(n_contigs)
+        )
 
 
 def filter_pcr_dup(pairs_idx_file, filtered_file):
@@ -1116,11 +1138,19 @@ def pairs2metacool(
     binning=0,
     info_contigs=None,
     enzyme=None,
+    fasta=None,
+    sequences=True,
+    tmp_dir=None,
 ):
     """
     Make a metacool file from the pairs file, with one bin per fragment, or
     the bins of binning, with `metacooler create pairs`, through its Python
     function ``metacooler.from_pairs``. See: https://pypi.org/project/metacooler/.
+
+    Given the genome, the file stores the sequences of its contigs, those of
+    the matrix alone, as metacooler stores them (its ``/sequences``: their
+    bases, a quarter of a byte per base, and the md5 of each), so that the
+    tools that read it, as metaTOR, need not the genome beside it.
 
     The pairs are binned from their positions, as for a cool matrix: a binned
     metacool matrix holds the contacts that ``cooler cload pairs`` counts in
@@ -1162,6 +1192,19 @@ def pairs2metacool(
         in the file's metadata as ``enzymes``, a list of names, so that the
         tools that read the file, as metaTOR, can find them there. A fragment
         size, mnase or dnase, which cut at no site, or None store none.
+    fasta : str or None
+        Path to the genome, FASTA, plain or compressed with gzip, whose
+        sequences of the contigs of the matrix the file stores. None stores
+        none.
+    sequences : bool
+        With fasta, store the bases of the contigs; False stores the md5 of
+        each alone (``metacooler create pairs --no-sequences``), which names
+        the genome without holding it. A genome whose sequences cannot be
+        stored (a contig of another length than in the matrix) leaves the
+        file without them, with a warning: the matrix is the same.
+    tmp_dir : str or None
+        Where metacooler copies a compressed genome, plain, as it reads it;
+        None: the system's temporary directory.
     """
     if _binned(binning):
         if info_contigs is None:
@@ -1189,6 +1232,9 @@ def pairs2metacool(
         ps=False,
         nproc=threads,
         metadata=metadata or None,
+        fasta=fasta,
+        sequences=sequences,
+        temp_dir=tmp_dir,
     )
 
 
@@ -1738,6 +1784,7 @@ def full_pipeline(
     aligner_backend=None,
     cmd=None,
     report=True,
+    sequences=True,
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -1890,6 +1937,14 @@ def full_pipeline(
         <prefix>.report.html, or hicstuff.report.* without a prefix (see
         hicstuff.report). An existing report is refused when the run starts,
         as its other outputs are, unless force is set.
+    sequences : bool
+        Whether a metacool matrix stores the bases of the contigs of its
+        matrix, read from the genome (see pairs2metacool), so that metaTOR
+        and metacooler read them without the genome; False stores the md5 of
+        each alone, which names the genome without holding it. Unused with
+        the other formats given; with the default format, False raises
+        DefaultMatrixError when it is cool, which stores no sequences, once
+        the genome is read, before the reads are aligned.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -2186,13 +2241,18 @@ def full_pipeline(
             logger.error("Sequence identifiers contain spaces. Please clean the input genome.")
     # The default matrix: metacool from MANY_CONTIGS contigs, binned or not;
     # cool otherwise. The options of the cool matrix that metacool refuses are
-    # refused with it.
+    # refused with it, and sequences False, which only the metacool matrix
+    # takes, with the cool matrix, which stores no sequences.
     default_fmt = mat_fmt is None
     if default_fmt:
         mat_fmt = "metacool" if n_contigs >= MANY_CONTIGS else "cool"
         cool_only = _cool_only_options(mat_fmt, binning, zoomify, balancing_args, exclude)
         if cool_only:
             error = DefaultMatrixError(n_contigs, cool_only)
+            logger.error(str(error))
+            raise error
+        if mat_fmt == "cool" and not sequences:
+            error = DefaultMatrixError(n_contigs, ["sequences"], "cool")
             logger.error(str(error))
             raise error
     if bins_file and mat_fmt in ("cool", "metacool"):
@@ -2289,8 +2349,8 @@ def full_pipeline(
         bam1, bam2 = input1, input2
     elif start_stage == 2:
         pairs = input1
-    elif start_stage == 3:
-        pairs_idx = input1
+    # From indexed pairs, the run sorts the input into its own pairs_idx file,
+    # below: the input is read, never written.
 
     # Perform genome alignment
     nreads_input1 = 0
@@ -2456,9 +2516,11 @@ def full_pipeline(
         )
 
     # Sort pairs file by coordinates (and strands, for PCR duplicate removal)
-    # for next steps
+    # for next steps: the indexed pairs given, from start stage pairs_idx, are
+    # sorted into the run's own file, never in place (they were, which
+    # replaced a compressed input with plain text under its name).
     hio.sort_pairs(
-        pairs_idx,
+        input1 if start_stage == 3 else pairs_idx,
         pairs_idx + ".sorted",
         keys=COORD_SORT_KEYS,
         threads=threads,
@@ -2567,6 +2629,9 @@ def full_pipeline(
             binning=binning,
             info_contigs=info_contigs,
             enzyme=enzyme,
+            fasta=fasta,
+            sequences=sequences,
+            tmp_dir=tmp_dir,
         )
     elif mat_fmt == "cool":
         # Name matrix file in .cool
@@ -2616,8 +2681,9 @@ def full_pipeline(
     p = pathlib.Path(use_pairs).absolute()
     out_dir_abs = pathlib.Path(out_dir).absolute()
     pairsf = out_dir_abs / p.name
-    # The final pairs are the input file itself when starting from indexed
-    # pairs without filtering: it must be neither moved nor deleted.
+    # The final pairs are the input file itself when it is the run's own
+    # pairs_idx file (tmp_dir/valid_idx.pairs, from a run before): it must be
+    # neither moved nor deleted.
     is_input = p == pathlib.Path(input1).absolute()
     # The file may already be in out_dir, even when named through another
     # path (tmp_dir == out_dir, a symbolic link to out_dir).

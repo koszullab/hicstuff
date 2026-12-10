@@ -229,7 +229,7 @@ def test_genome_not_indexed_without_alignment(aligner, stage, pairs, tmp_path):
     without index: it reads it where it is."""
     genome = tmp_path / "genome.fa"
     shutil.copy("test_data/genome/seq.fa", genome)
-    # The pairs file of stage pairs_idx is the run's own: it sorts it in place
+    # The pairs file beside the genome: the run writes neither
     shutil.copy(f"test_data/{pairs}", tmp_path / pairs)
     out_dir = tmp_path / "out"
     hpi.full_pipeline(
@@ -945,11 +945,6 @@ def test_full_pipeline_bin(mapping, aligner):
     test_full_pipeline_frags writes."""
     skip_unless_can_align(aligner)
     out_dir = f"test_out_{aligner}_{mapping}"
-    # Copy test_data/valid_idx.pairs into a writable location so the pipeline
-    # can sort it in-place without touching the read-only test_data directory.
-    os.makedirs(os.path.join(out_dir, "tmp"), exist_ok=True)
-    pairs_idx_copy = os.path.join(out_dir, "tmp", "valid_idx_input.pairs")
-    shutil.copy("test_data/valid_idx.pairs", pairs_idx_copy)
     start_input = {
         "fastq": [
             "test_data/sample.reads_for.fastq.gz",
@@ -957,7 +952,7 @@ def test_full_pipeline_bin(mapping, aligner):
         ],
         "bam": ["test_out/tmp/for.bam", "test_out/tmp/rev.bam"],
         "pairs": ["test_out/tmp/valid.pairs", None],
-        "pairs_idx": [pairs_idx_copy, None],
+        "pairs_idx": ["test_data/valid_idx.pairs", None],
     }
     for stage, [in1, in2] in start_input.items():
         # Indexed or non-indexed genome
@@ -2008,6 +2003,65 @@ def test_full_pipeline_refuses_cool_options_with_the_default_metacool(
     assert _outputs(tmp_path / "run") == {}
 
 
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
+def test_full_pipeline_reads_indexed_pairs_without_writing_them(tmp_path, compressed):
+    """From indexed pairs, the run sorts them into its own file: the pairs
+    given, plain or compressed, are read and never written (they were sorted
+    in place, which replaced a compressed file with plain text under its
+    name), and the run writes what it writes from any other start stage."""
+    data = open("test_data/valid_idx.pairs", "rb").read()
+    given = tmp_path / ("given.pairs.gz" if compressed else "given.pairs")
+    given.write_bytes(gzip.compress(data) if compressed else data)
+    before = given.read_bytes()
+    runs = {}
+    for name, source in [("run", given), ("reference", None)]:
+        if source is None:  # the same pairs, from a copy of the run's own
+            source = tmp_path / "reference.pairs"
+            source.write_bytes(data)
+        out_dir = tmp_path / name
+        hpi.full_pipeline(
+            genome="test_data/genome/seq.fa",
+            input1=str(source),
+            start_stage="pairs_idx",
+            enzyme="DpnII",
+            out_dir=str(out_dir),
+            mat_fmt="graal",
+        )
+        runs[name] = _outputs(out_dir)
+    assert given.read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(
+        [given.name, "run", "reference", "reference.pairs"]
+    )
+    assert "valid_idx.pairs.gz" in runs["run"]
+    assert runs["run"] == runs["reference"]
+
+
+def test_full_pipeline_refuses_no_sequences_with_the_default_cool(tmp_path, caplog):
+    """Below MANY_CONTIGS contigs, the default matrix is cool, which stores no
+    sequences: sequences False, an option of the metacool matrix, is refused
+    with it, as the cool matrix's options are with the default metacool,
+    once the genome is read, before the pairs are."""
+    with pytest.raises(hpi.DefaultMatrixError) as raised:
+        _run_from_pairs(tmp_path, "run", sequences=False)
+    error = raised.value
+    assert (error.n_contigs, error.options, error.mat_fmt) == (2, ["sequences"], "cool")
+    message = hpi._default_cool_message(2)
+    assert (
+        str(error)
+        == message
+        == (
+            "2 contigs in the matrix: its default format is cool, which stores no sequences: "
+            "sequences=False is an option of the metacool matrix. Give the matrix format "
+            "metacool to write the metacool matrix, or leave sequences=False out."
+        )
+    )
+    assert ("ERROR", message) in [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert _outputs(tmp_path / "run") == {}
+    # Given, the cool matrix takes it, unused, as the other formats do.
+    _run_from_pairs(tmp_path, "cool", mat_fmt="cool", sequences=False)
+    assert (tmp_path / "cool" / "abs_fragments_contacts_weighted.cool").is_file()
+
+
 def test_full_pipeline_warns_of_a_slow_binned_cool_matrix(tmp_path, caplog, monkeypatch):
     """The warning of a slow cool matrix says that the metacool matrix would
     have the same bins, neither zoomified nor balanced."""
@@ -2094,6 +2148,57 @@ def test_metacool_stores_the_enzymes(enzyme, stored, tmp_path):
     assert metacooler.MetaCooler(metacool).metadata.get("enzymes") == stored
 
 
+def test_metacool_stores_the_sequences_of_its_contigs(tmp_path, caplog):
+    """Given the genome, plain or compressed, a metacool matrix stores the
+    bases of its contigs, as the genome has them (case too), or with
+    sequences False the md5 of each alone; without it, none. A genome whose
+    contigs have other lengths leaves the matrix without them, with a
+    warning."""
+    genome = {}
+    for block in open("test_data/genome/seq.fa").read().split(">")[1:]:
+        head, _, body = block.partition("\n")
+        genome[head.split()[0]] = "".join(body.split())
+    for fasta in ("test_data/genome/seq.fa", "test_data/genome/seq.fa.gz"):
+        metacool = str(tmp_path / f"{os.path.basename(fasta)}.metacool")
+        scratch = tmp_path / "scratch"
+        hpi.pairs2metacool(
+            "test_data/valid.pairs",
+            metacool,
+            "test_data/fragments_list.txt",
+            None,
+            fasta=fasta,
+            tmp_dir=str(scratch),
+        )
+        assert metacooler.MetaCooler(metacool).sequences.fetch() == genome
+    metacool = str(tmp_path / "md5.metacool")
+    hpi.pairs2metacool(
+        "test_data/valid.pairs",
+        metacool,
+        "test_data/fragments_list.txt",
+        None,
+        fasta="test_data/genome/seq.fa",
+        sequences=False,
+    )
+    sequences = metacooler.MetaCooler(metacool).sequences
+    assert not sequences.has_bases and len(sequences) == len(genome)
+    metacool = str(tmp_path / "none.metacool")
+    hpi.pairs2metacool("test_data/valid.pairs", metacool, "test_data/fragments_list.txt", None)
+    assert metacooler.MetaCooler(metacool).sequences is None
+    other = tmp_path / "other.fa"
+    other.write_text("".join(f">{name}\n{bases[:-1]}\n" for name, bases in genome.items()))
+    metacool = str(tmp_path / "other.metacool")
+    with caplog.at_level(logging.WARNING, logger="metacooler"):
+        hpi.pairs2metacool(
+            "test_data/valid.pairs",
+            metacool,
+            "test_data/fragments_list.txt",
+            None,
+            fasta=str(other),
+        )
+    assert metacooler.MetaCooler(metacool).sequences is None
+    assert "The sequences of the contigs are not stored in the map" in caplog.text
+
+
 def test_full_pipeline_default_metacool_matrix_from_fastq(tmp_path, caplog, monkeypatch):
     """A run from FASTQ files that writes the default metacool matrix ends
     with the statistics of the run: metacooler's log, in the run's, does not
@@ -2117,3 +2222,8 @@ def test_full_pipeline_default_metacool_matrix_from_fastq(tmp_path, caplog, monk
     stats = hcs.get_pipeline_stats(str(log))
     contacts = _contacts(out_dir / "abs_fragments_contacts_weighted.metacool")
     assert sum(contacts.values()) == stats["Final contacts"]
+    # The sequences of its contigs, from the genome.
+    sequences = metacooler.MetaCooler(
+        str(out_dir / "abs_fragments_contacts_weighted.metacool")
+    ).sequences
+    assert sequences.has_bases and "Stored the sequences of 2 contig(s)" in log_text
