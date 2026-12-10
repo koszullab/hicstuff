@@ -123,4 +123,21 @@ commit to `master` deploys this site, with the new version in its header.
 Bioconda's bot picks up the release; when runtime dependencies changed, the
 recipe's are updated in bioconda-recipes the same day.
 
+A release can have candidates first, to try what it changes from PyPI or as
+an image before everyone gets it:
+
+```bash
+uv run bump-my-version bump --new-version X.Y.Zrc1   # the first candidate for X.Y.Z
+git push --follow-tags
+```
+
+`uv run bump-my-version bump pre_n` makes the next candidate (X.Y.Zrc2), and
+`uv run bump-my-version bump pre_l` the release (X.Y.Z), each pushed the same
+way. A candidate sets the version everywhere a release does, but leaves
+`## Unreleased` to the release, which is the section `release.yml` checks for
+it. PyPI has it, and pip and uv install it only when asked
+(`pip install --pre hicstuff`, or `hicstuff==X.Y.Zrc1`); its image is tagged
+with its version, never `latest`. It makes no GitHub release: Zenodo
+archives every published one, pre-releases too, for good.
+
 The project's template (chromokit's) brings its changes with `uvx copier update`.

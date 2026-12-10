@@ -70,6 +70,11 @@ follow [semantic versioning](https://semver.org).
   `sequences` and `pairs2metacool` takes `fasta`, `sequences` and `tmp_dir`.
   hicstuff requires metacooler 0.7.0, the first release that stores them.
   ([#150](https://github.com/koszullab/hicstuff/pull/150))
+- Release candidates: a version can come first as `X.Y.ZrcN`
+  (`bump-my-version bump --new-version X.Y.Zrc1`), on PyPI, where pip and uv
+  install it only when asked (`pip install --pre hicstuff`), and as an image
+  tagged with its version, never `latest`.
+  ([#151](https://github.com/koszullab/hicstuff/pull/151))
 
 ### Changed
 
