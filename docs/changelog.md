@@ -55,6 +55,21 @@ follow [semantic versioning](https://semver.org).
   `-e DpnII,HinfI`), so that the tools that read the map, such as metaTOR, can
   take them when not given theirs. A fragment size, `mnase` or `dnase`, which
   cut at no site, store none. `pairs2metacool` takes `enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff pipeline -M metacool` (and the default metacool map, from 50,000
+  contigs) stores the sequences of the contigs of the map, read from the
+  genome, as metacooler stores them: their bases as the genome has them, a
+  quarter of a byte per base (44 MB for a metagenome of 174 Mbp), and the md5
+  of each; the contigs of the map alone, not those `--size` and `--exclude`
+  leave out. metaTOR and metacooler then read them without the genome:
+  `metator pipeline MAP.metacool` needs no `--assembly`. `--no-sequences`
+  stores the md5 of each contig alone, which names the genome without
+  holding it; it is refused with the other formats, which store none, given
+  or by default (the cool map, below 50,000 contigs). A genome whose contigs
+  have other lengths than in the map leaves the map without them, with a
+  warning. In the API, `full_pipeline` takes
+  `sequences` and `pairs2metacool` takes `fasta`, `sequences` and `tmp_dir`.
+  hicstuff requires metacooler 0.7.0, the first release that stores them.
+  ([#150](https://github.com/koszullab/hicstuff/pull/150))
 - Release candidates: a version can come first as `X.Y.ZrcN`
   (`bump-my-version bump --new-version X.Y.Zrc1`), on PyPI, where pip and uv
   install it only when asked (`pip install --pre hicstuff`), and as an image
@@ -85,6 +100,13 @@ follow [semantic versioning](https://semver.org).
   held as its R1, as the other mate would have read it. They reversed its bases
   without complementing them: it matched neither strand of the genome, and did
   not align. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff pipeline -S pairs_idx` reads the pairs file it is given, plain or
+  compressed, and never writes it: it sorted the file in place, which replaced
+  a compressed one with plain text under its name, and the run then failed
+  (with `-M metacool`, it wrote its pairs as `<name>.gz.gz`). It sorts it into
+  its own `valid_idx.pairs`, so that its final pairs are `valid_idx.pairs.gz`,
+  as from any other start stage, rather than named after the file given.
+  ([#150](https://github.com/koszullab/hicstuff/pull/150))
 
 ### Performance
 

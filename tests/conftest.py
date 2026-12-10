@@ -264,13 +264,10 @@ def matrices(final_pairs, synthetic_lib, run_pipeline, tmp_path_factory):
         "cool": "abs_fragments_contacts_weighted.cool",
     }
     for fmt, name in names.items():
-        # The pairs_idx stage sorts its input in place: give each run a copy.
-        src = tmp_path_factory.mktemp(f"in_{fmt}") / "input.pairs"
-        src.write_text(final_pairs.read_text())
         run = run_pipeline(
             f"pairs_idx_{fmt}",
             genome=str(synthetic_lib.genome),
-            input1=str(src),
+            input1=str(final_pairs),
             start_stage="pairs_idx",
             enzyme=syn.LIBRARY_ENZYME,
             mat_fmt=fmt,

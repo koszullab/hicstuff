@@ -1292,7 +1292,7 @@ requires-dist = [
     { name = "isal", specifier = ">=1.5.1" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "matplotlib", specifier = ">=3.7" },
-    { name = "metacooler", specifier = ">=0.4.0" },
+    { name = "metacooler", specifier = ">=0.7.0" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "pandas", specifier = ">=2.0" },
     { name = "pybwa", specifier = ">=2.3.2,<2.4" },
@@ -2061,7 +2061,7 @@ wheels = [
 
 [[package]]
 name = "metacooler"
-version = "0.5.1"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2085,9 +2085,9 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cf/4f/865f3fe7136481d52f82859298061856310238e581198d5078273e591ecb/metacooler-0.5.1.tar.gz", hash = "sha256:2d4e3280db563a7d09f4641240191a287cb2bd59e7e056d730b927590d6d6859", size = 4711094, upload-time = "2026-12-01T12:43:43.017Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/48/ec69bb7123af59b6809b202f9a2a81d1dc229469852db47d56c1fddd39cc/metacooler-0.7.0.tar.gz", hash = "sha256:d1092aa32cdb7acd0d481ac2d4e34a0d81634e0704683450da55db9a1b403b22", size = 5013922, upload-time = "2026-12-10T11:30:33.569Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/37/95/c258f51dd2c4c96702f9238e79be10bf24e6d4e45c4e4a0d19fabedaed61/metacooler-0.5.1-py3-none-any.whl", hash = "sha256:49bfc6069a9359bac3a89a5cdf5e4b060b62fb86e1fee8b11a8b5acb4f86a2c4", size = 458103, upload-time = "2026-12-01T12:43:41.545Z" },
+    { url = "https://files.pythonhosted.org/packages/02/15/7f4764ee567d32366a3b04ba74f8846177c399fcd4899c22e1c836479603/metacooler-0.7.0-py3-none-any.whl", hash = "sha256:508dbb1e484accf6f38600fba02635a3d6f7bcdee39521b22086a18c5bbb0876", size = 634551, upload-time = "2026-12-10T11:30:32.183Z" },
 ]
 
 [[package]]

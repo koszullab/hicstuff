@@ -95,6 +95,7 @@ click.rich_click.OPTION_GROUPS = {
                 "--exclude",
                 "--force",
                 "--matrix",
+                "--no-sequences",
                 "--no-cleanup",
                 "--outdir",
                 "--quality-min",
@@ -1122,6 +1123,11 @@ class _Binning(click.ParamType):
 # The former name of --matrix, which still works, and which the help no longer
 # shows.
 @click.option("--matfmt", default=None, hidden=True, type=click.Choice(hpi.MATRIX_FORMATS))
+@click.option(
+    "--no-sequences",
+    is_flag=True,
+    help="Store only the md5s of the contigs in a metacool matrix, not their sequences.",
+)
 @click.option("-n", "--no-cleanup", is_flag=True, help="Keep intermediary files.")
 @click.option(
     "-o",
@@ -1198,6 +1204,7 @@ def pipeline(
     mapping,
     matrix,
     matfmt,
+    no_sequences,
     no_cleanup,
     outdir,
     plot,
@@ -1270,6 +1277,14 @@ def pipeline(
         )
     if matrix in ("cool", None) and isinstance(binning, str) and zoomify:
         raise click.UsageError(hpi._zoomify_refused_message(binning, "--zoomify"))
+    # The sequences of the contigs are stored in a metacool matrix alone: the
+    # default matrix is one from MANY_CONTIGS contigs, and a cool one, which
+    # stores none, below (refused by the pipeline once the genome is read).
+    if no_sequences and matrix not in (None, "metacool"):
+        raise click.UsageError(
+            f"--no-sequences is an option of the metacool matrix, which stores the sequences of "
+            f"its contigs: --matrix {matrix} stores none."
+        )
     if enzyme in ("mnase", "dnase"):
         logger.info("Enzyme is '%s', setting chunk size to 100 bp.", enzyme)
         enzyme = "100"
@@ -1312,10 +1327,16 @@ def pipeline(
             skip_count=skip_count,
             aligner_backend=aligner_backend,
             cmd=_command_line(),
+            sequences=not no_sequences,
         )
     except hpi.DefaultMatrixError as error:
         # Found once the genome is read: the default matrix, metacool from
-        # MANY_CONTIGS contigs, given options of the cool matrix
+        # MANY_CONTIGS contigs, given options of the cool matrix, or cool,
+        # below, given --no-sequences, an option of the metacool matrix
+        if error.mat_fmt == "cool":
+            raise click.UsageError(
+                hpi._default_cool_message(error.n_contigs, "--no-sequences", "--matrix metacool")
+            ) from None
         options = [_COOL_OPTIONS[name] for name in error.options]
         raise click.UsageError(
             hpi._default_metacool_message(error.n_contigs, options, "--matrix cool")

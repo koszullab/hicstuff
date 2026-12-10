@@ -72,17 +72,14 @@ libraries are better run one by one, since `--duplicates` would take a pair
 found in two libraries for a PCR duplicate; their maps, on the same fragments
 or bins, can then be summed with `cooler merge`.
 
-!!! warning "`--start-stage pairs_idx` sorts its input in place"
+The pairs file given with `-S pairs_idx`, plain or compressed, such as the
+`valid_idx.pairs.gz` a run writes, is read and never written: the run sorts
+it into its own `valid_idx.pairs`, in the temporary directory, and its final
+pairs are `valid_idx.pairs.gz`, as from any other stage.
 
-    The pairs file given with `-S pairs_idx` is sorted where it is, and must
-    be uncompressed: given a gzipped file, such as the `.pairs.gz` a run
-    writes, the run fails after replacing it with uncompressed text. Give it a
-    decompressed copy:
-
-    ```bash
-    zcat out/valid_idx.pairs.gz > valid_idx.pairs
-    hicstuff pipeline -S pairs_idx -e DpnII -g genome.fa -o out2/ valid_idx.pairs
-    ```
+```bash
+hicstuff pipeline -S pairs_idx -e DpnII -g genome.fa -o out2/ out/valid_idx.pairs.gz
+```
 
 `--genome` (`-g`) is the reference, needed at every stage, since the
 fragments are cut from it:
@@ -224,7 +221,10 @@ explains how the thresholds are chosen, and how to check them.
   reads them. It is neither zoomified nor balanced: `-z true` and
   `--balancing-args`, options of the cool map, are refused with it, but for
   blank values, and `--zoomify` left to its default is ignored. `--exclude`
-  leaves contigs out of it, as out of the cool map.
+  leaves contigs out of it, as out of the cool map. It stores the sequences of
+  its contigs, from the genome, so that metaTOR and metacooler read them
+  without it; `--no-sequences` stores the md5 of each alone (see
+  [metacool](../formats.md#metacool)).
 - **`graal`**: instaGRAAL's sparse matrix, one row and column per fragment;
   with `fragments_list.txt` and `info_contigs.txt`, it is what instaGRAAL
   reads.
