@@ -135,8 +135,8 @@ it. It is neither zoomified nor balanced.
   an aligner's index without its FASTA file (`--genome` the prefix of a bwa or
   bowtie2 index), they are the bases that the index gives, in upper case. The
   tools that read the file, such as metaTOR (`metator pipeline MAP.metacool`,
-  without `--assembly`) and `metacooler fasta`, read them without the genome;
-  `metacooler sequences export` writes them as one FASTA or `.2bit` file.
+  without `--assembly`) and metacooler, read them without the genome:
+  `metacooler sequences export` writes them as FASTA or `.2bit`.
   With `--no-sequences`, it stores the md5 of each contig alone, which names
   the genome without holding it.
 
