@@ -55,6 +55,11 @@ follow [semantic versioning](https://semver.org).
   `-e DpnII,HinfI`), so that the tools that read the map, such as metaTOR, can
   take them when not given theirs. A fragment size, `mnase` or `dnase`, which
   cut at no site, store none. `pairs2metacool` takes `enzyme`. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- Release candidates: a version can come first as `X.Y.ZrcN`
+  (`bump-my-version bump --new-version X.Y.Zrc1`), on PyPI, where pip and uv
+  install it only when asked (`pip install --pre hicstuff`), and as an image
+  tagged with its version, never `latest`.
+  ([#151](https://github.com/koszullab/hicstuff/pull/151))
 
 ### Changed
 

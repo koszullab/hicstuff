@@ -1,5 +1,5 @@
 # Changes here are overwritten by `uvx copier update`: answer again there.
-_commit: v0.2.2
+_commit: v0.3.0
 _src_path: gh:js2264/chromokit
 authors:
 -   email: jacques.serizay@pasteur.fr
@@ -64,7 +64,7 @@ status: 5 - Production/Stable
 test_apt: bowtie2 bwa minimap2 samtools tabix
 test_data: test_data
 ty_required: false
-version: 4.0.0
+version: 4.1.0
 version_module: ''
 wheels_source_builds:
     '*-apple-darwin-3.14':
