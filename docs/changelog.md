@@ -97,6 +97,13 @@ follow [semantic versioning](https://semver.org).
   held as its R1, as the other mate would have read it. They reversed its bases
   without complementing them: it matched neither strand of the genome, and did
   not align. ([#148](https://github.com/koszullab/hicstuff/pull/148))
+- `hicstuff pipeline -S pairs_idx` reads the pairs file it is given, plain or
+  compressed, and never writes it: it sorted the file in place, which replaced
+  a compressed one with plain text under its name, and the run then failed
+  (with `-M metacool`, it wrote its pairs as `<name>.gz.gz`). It sorts it into
+  its own `valid_idx.pairs`, so that its final pairs are `valid_idx.pairs.gz`,
+  as from any other start stage, rather than named after the file given.
+  ([#150](https://github.com/koszullab/hicstuff/pull/150))
 
 ### Performance
 

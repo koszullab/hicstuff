@@ -786,11 +786,13 @@ def test_pipeline_rejects_bad_inputs(synthetic_lib, indexed_genome, tmp_path):
 
 @pytest.mark.parametrize("folder", [".", "tmp"])
 def test_pairs_input_inside_out_dir(final_pairs, synthetic_lib, tmp_path, folder):
-    """An input pairs file in out_dir, or in its tmp folder, is compressed into
-    out_dir and neither moved nor deleted."""
+    """An input pairs file in out_dir, or in its tmp folder, is sorted into
+    the run's own pairs, compressed into out_dir, and neither written, moved
+    nor deleted."""
     src = tmp_path / folder / "input.pairs"
     src.parent.mkdir(exist_ok=True)
     src.write_text(final_pairs.read_text())
+    before = src.read_bytes()
     hpi.full_pipeline(
         genome=str(synthetic_lib.genome),
         input1=str(src),
@@ -799,8 +801,8 @@ def test_pairs_input_inside_out_dir(final_pairs, synthetic_lib, tmp_path, folder
         mat_fmt="graal",
         out_dir=str(tmp_path),
     )
-    assert _sorted_lines(tmp_path / "input.pairs.gz") == _sorted_lines(final_pairs)
-    assert _sorted_lines(src) == _sorted_lines(final_pairs)
+    assert _sorted_lines(tmp_path / "valid_idx.pairs.gz") == _sorted_lines(final_pairs)
+    assert src.read_bytes() == before
 
 
 def test_tmp_dir_is_out_dir(final_pairs, synthetic_lib, tmp_path):
@@ -832,8 +834,9 @@ def test_final_pairs_reached_through_a_link(final_pairs, synthetic_lib, tmp_path
     real.mkdir()
     link.symlink_to(real, target_is_directory=True)
     if linked == "out_dir":
-        # The input pairs are in out_dir, which is named through the link
-        src, final = real / "input.pairs", "input.pairs"
+        # The input pairs are in out_dir, which is named through the link:
+        # the final pairs are the run's own, moved from tmp_dir into it
+        src, final = real / "input.pairs", "valid_idx.pairs"
         dirs = dict(out_dir=str(link))
     else:
         # The final pairs are a temporary file in out_dir, as tmp_dir
@@ -850,8 +853,8 @@ def test_final_pairs_reached_through_a_link(final_pairs, synthetic_lib, tmp_path
         **dirs,
     )
     assert _sorted_lines(real / f"{final}.gz") == _sorted_lines(final_pairs)
-    assert _sorted_lines(src) == _sorted_lines(final_pairs)
-    assert (real / final).exists() == (linked == "out_dir")
+    assert src.read_text() == final_pairs.read_text()
+    assert not (real / final).exists()
 
 
 def _bam_subset(src, dst, keep):

@@ -229,7 +229,7 @@ def test_genome_not_indexed_without_alignment(aligner, stage, pairs, tmp_path):
     without index: it reads it where it is."""
     genome = tmp_path / "genome.fa"
     shutil.copy("test_data/genome/seq.fa", genome)
-    # The pairs file of stage pairs_idx is the run's own: it sorts it in place
+    # The pairs file beside the genome: the run writes neither
     shutil.copy(f"test_data/{pairs}", tmp_path / pairs)
     out_dir = tmp_path / "out"
     hpi.full_pipeline(
@@ -945,11 +945,6 @@ def test_full_pipeline_bin(mapping, aligner):
     test_full_pipeline_frags writes."""
     skip_unless_can_align(aligner)
     out_dir = f"test_out_{aligner}_{mapping}"
-    # Copy test_data/valid_idx.pairs into a writable location so the pipeline
-    # can sort it in-place without touching the read-only test_data directory.
-    os.makedirs(os.path.join(out_dir, "tmp"), exist_ok=True)
-    pairs_idx_copy = os.path.join(out_dir, "tmp", "valid_idx_input.pairs")
-    shutil.copy("test_data/valid_idx.pairs", pairs_idx_copy)
     start_input = {
         "fastq": [
             "test_data/sample.reads_for.fastq.gz",
@@ -957,7 +952,7 @@ def test_full_pipeline_bin(mapping, aligner):
         ],
         "bam": ["test_out/tmp/for.bam", "test_out/tmp/rev.bam"],
         "pairs": ["test_out/tmp/valid.pairs", None],
-        "pairs_idx": [pairs_idx_copy, None],
+        "pairs_idx": ["test_data/valid_idx.pairs", None],
     }
     for stage, [in1, in2] in start_input.items():
         # Indexed or non-indexed genome
@@ -2006,6 +2001,39 @@ def test_full_pipeline_refuses_cool_options_with_the_default_metacool(
     assert message.startswith("2 contigs in the matrix: its default format is metacool, which ")
     assert ("ERROR", message) in [(r.levelname, r.getMessage()) for r in caplog.records]
     assert _outputs(tmp_path / "run") == {}
+
+
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
+def test_full_pipeline_reads_indexed_pairs_without_writing_them(tmp_path, compressed):
+    """From indexed pairs, the run sorts them into its own file: the pairs
+    given, plain or compressed, are read and never written (they were sorted
+    in place, which replaced a compressed file with plain text under its
+    name), and the run writes what it writes from any other start stage."""
+    data = open("test_data/valid_idx.pairs", "rb").read()
+    given = tmp_path / ("given.pairs.gz" if compressed else "given.pairs")
+    given.write_bytes(gzip.compress(data) if compressed else data)
+    before = given.read_bytes()
+    runs = {}
+    for name, source in [("run", given), ("reference", None)]:
+        if source is None:  # the same pairs, from a copy of the run's own
+            source = tmp_path / "reference.pairs"
+            source.write_bytes(data)
+        out_dir = tmp_path / name
+        hpi.full_pipeline(
+            genome="test_data/genome/seq.fa",
+            input1=str(source),
+            start_stage="pairs_idx",
+            enzyme="DpnII",
+            out_dir=str(out_dir),
+            mat_fmt="graal",
+        )
+        runs[name] = _outputs(out_dir)
+    assert given.read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(
+        [given.name, "run", "reference", "reference.pairs"]
+    )
+    assert "valid_idx.pairs.gz" in runs["run"]
+    assert runs["run"] == runs["reference"]
 
 
 def test_full_pipeline_refuses_no_sequences_with_the_default_cool(tmp_path, caplog):

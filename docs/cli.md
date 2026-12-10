@@ -50,7 +50,7 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 | Option | Default | Description |
 |---|---|---|
 | `-g, --genome` | *required* | The reference: a FASTA file, or for bowtie2 and bwa the prefix of its index, with or without the FASTA. |
-| `-S, --start-stage` | `fastq` | What the inputs are: `fastq`, `bam`, `pairs` (7 columns, uncompressed) or `pairs_idx` (9 columns, with fragments, uncompressed). |
+| `-S, --start-stage` | `fastq` | What the inputs are: `fastq`, `bam`, `pairs` (7 columns, uncompressed) or `pairs_idx` (9 columns, with fragments, plain or compressed: read, and sorted into the run's own file, never written). |
 | `-e, --enzyme` | inferred | Comma-separated names of restriction enzymes (`DpnII,HinfI`); `mnase` or `dnase`, for 100 bp fragments; or a chunk size in bp. If not provided, the enzymes are inferred from the first million read pairs, as [`enzyme`](#enzyme) infers them: the log's header has an empty `enzyme`, the lines after it say what the reads tell, and the run's report holds the whole inference. Chunks of 5000 bp when no enzyme stands out, with a warning, or when the run starts from BAM or pairs files. |
 | `-a, --aligner` | `bowtie2` | `bowtie2`, `bwa` or `minimap2`, for the mapping modes other than `5spm`, which aligns with `bwa`. |
 | `--aligner-backend` | `auto` | How bwa runs: `binary` (the bwa program), `python` (in-process, through pybwa) or `auto` (the program if it is on `PATH`, pybwa otherwise, and pybwa first in mode `5spm`). Default: `$HICSTUFF_ALIGNER_BACKEND`, else `auto`. |

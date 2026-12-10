@@ -83,9 +83,7 @@ def test_start_stage_runs_without_aligner(
     elif stage == "pairs":
         inputs = (str(ref.tmp("valid.pairs")), None)
     else:
-        # The pairs_idx stage sorts its input in place: give it a copy.
-        inputs = (str(tmp_path / "valid_idx.pairs"), None)
-        shutil.copy(ref.tmp("valid_idx.pairs"), inputs[0])
+        inputs = (str(ref.tmp("valid_idx.pairs")), None)
     hide_tools(*ALIGNER_TOOLS, "samtools")
     run = run_pipeline(
         f"{stage}_without_{aligner}",
@@ -652,7 +650,7 @@ def test_pipeline_without_external_tools(final_pairs, synthetic_lib, hide_tools,
         enzyme=syn.LIBRARY_ENZYME,
         out_dir=str(out_dir),
     )
-    final = out_dir / "valid.pairs.gz"
+    final = out_dir / "valid_idx.pairs.gz"
     assert sum(_bgzf_blocks(final)) == len(gzip.decompress(final.read_bytes()))
     assert _sorted_lines(final) == _sorted_lines(final_pairs)
     assert (out_dir / "abs_fragments_contacts_weighted.cool").exists()

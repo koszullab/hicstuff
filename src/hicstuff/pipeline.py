@@ -2349,8 +2349,8 @@ def full_pipeline(
         bam1, bam2 = input1, input2
     elif start_stage == 2:
         pairs = input1
-    elif start_stage == 3:
-        pairs_idx = input1
+    # From indexed pairs, the run sorts the input into its own pairs_idx file,
+    # below: the input is read, never written.
 
     # Perform genome alignment
     nreads_input1 = 0
@@ -2516,9 +2516,11 @@ def full_pipeline(
         )
 
     # Sort pairs file by coordinates (and strands, for PCR duplicate removal)
-    # for next steps
+    # for next steps: the indexed pairs given, from start stage pairs_idx, are
+    # sorted into the run's own file, never in place (they were, which
+    # replaced a compressed input with plain text under its name).
     hio.sort_pairs(
-        pairs_idx,
+        input1 if start_stage == 3 else pairs_idx,
         pairs_idx + ".sorted",
         keys=COORD_SORT_KEYS,
         threads=threads,
@@ -2679,8 +2681,9 @@ def full_pipeline(
     p = pathlib.Path(use_pairs).absolute()
     out_dir_abs = pathlib.Path(out_dir).absolute()
     pairsf = out_dir_abs / p.name
-    # The final pairs are the input file itself when starting from indexed
-    # pairs without filtering: it must be neither moved nor deleted.
+    # The final pairs are the input file itself when it is the run's own
+    # pairs_idx file (tmp_dir/valid_idx.pairs, from a run before): it must be
+    # neither moved nor deleted.
     is_input = p == pathlib.Path(input1).absolute()
     # The file may already be in out_dir, even when named through another
     # path (tmp_dir == out_dir, a symbolic link to out_dir).
