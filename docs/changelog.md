@@ -19,6 +19,7 @@ follow [semantic versioning](https://semver.org).
   simulated library of 200,000 pairs, all of them were left after that round
   with bowtie2 and bwa. `--min-len` (`-l`) of `hicstuff iteralign`, and
   `min_len`, still set it.
+  ([#153](https://github.com/koszullab/hicstuff/pull/153))
 
 ### Fixed
 
@@ -29,6 +30,7 @@ follow [semantic versioning](https://semver.org).
   `filter_events=True`, raising `ValueError` before the run writes anything;
   the command line exits with the same message: "Filtering 3C events (-f)
   needs restriction enzymes: MNase, DNase and chunk sizes cut at no site."
+  ([#153](https://github.com/koszullab/hicstuff/pull/153))
 
 ## [4.2.0] - 2026-12-11
 
