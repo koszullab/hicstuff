@@ -1,0 +1,480 @@
+"""MNase libraries (Micro-C): the nucleosomes their pairs are read from.
+
+MNase digests the DNA between nucleosomes, and a Micro-C molecule is two
+nucleosome-sized fragments, ligated end to end. Each read starts at the outer
+MNase cut of its nucleosome and points towards the ligation junction, so that
+the 5' end of a mate, as mapping mode 5spm records it, is h bp from the dyad
+of its nucleosome, the centre of the DNA it protects: downstream of a mate on
+the forward strand (``+``), upstream of one on the reverse strand (``-``).
+
+- :func:`parse_shift` reads ``--nucleosome-shift``: ``auto``, ``none`` or a
+  number of bp.
+- :func:`estimate_shift` measures h from a pairs file of 5' ends: the strand
+  cross-correlation (:func:`strand_cross_correlation`) peaks at F, the
+  distance between the 5' ends of the reads on either strand of a
+  nucleosome, and h is half of it.
+- :func:`shift_records` moves the mates of a chunk of pairs by h towards their
+  dyads, by strand, as the pipeline does when it builds a cool matrix. The
+  pairs files keep the positions as aligned.
+"""
+
+import csv
+import gzip
+import math
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+# pandas.util.hash_pandas_object, where pandas.util finds it
+from pandas.core.util.hashing import hash_pandas_object
+
+#: The nucleases that ``--enzyme`` takes, which cut the genome at no site: it
+#: is cut into chunks of NUCLEASE_CHUNK bp for them.
+NUCLEASES = ("mnase", "dnase")
+NUCLEASE_CHUNK = 100
+
+#: The largest shift ``--nucleosome-shift`` takes, in bp.
+MAX_SHIFT = 200
+#: The shift when the strand cross-correlation does not tell one: half of
+#: 146 bp, the distance between the 5' ends of the two reads of a nucleosome,
+#: which wraps 147 bp: they are its first and last bases.
+DEFAULT_SHIFT = 73
+#: The lags searched for F, in bp. The lags below hold a spike from the cuts
+#: that both strands share, between nucleosomes, which is not theirs.
+SEARCH_LAGS = (80, 220)
+#: The F, in bp, that a shift is estimated from; outside, DEFAULT_SHIFT.
+VALID_PEAK = (100, 200)
+#: The read pairs the cross-correlation is measured on, at most: twice as many
+#: 5' ends. A library of more is sampled by a hash of the names of the reads,
+#: the same pairs whatever the order of the file.
+MAX_PAIRS = 5_000_000
+
+#: The columns of a pairs file that this module reads.
+_COLUMNS = ["readID", "chr1", "pos1", "chr2", "pos2", "strand1", "strand2"]
+
+
+def parse_shift(value):
+    """The nucleosome shift ``--nucleosome-shift`` and ``full_pipeline`` take.
+
+    Parameters
+    ----------
+    value : str or int or None
+        ``auto``, ``none`` (or None), in any case, or a number of bp from 0 to
+        MAX_SHIFT: an int, or its digits.
+
+    Returns
+    -------
+    str or int
+        ``"auto"``, or the shift in bp: 0 for ``none``.
+
+    Raises
+    ------
+    ValueError
+        If value is none of those.
+
+    Examples
+    --------
+    >>> [parse_shift(v) for v in ("auto", "None", None, "60", 0)]
+    ['auto', 0, 0, 60, 0]
+    """
+    if value is None:
+        return 0
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in ("auto", "none"):
+            return "auto" if word == "auto" else 0
+        if word.isdigit():
+            value = int(word)
+    if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+        if 0 <= value <= MAX_SHIFT:
+            return int(value)
+    raise ValueError(
+        f"The nucleosome shift is auto, none or a number of bp from 0 to {MAX_SHIFT}, "
+        f"not {value!r}."
+    )
+
+
+def shift_needs_five_prime(shift):
+    """Why a shift is refused with pairs that do not record the 5' ends of the
+    mates (mapping modes other than 5spm)."""
+    return (
+        f"A nucleosome shift of {shift} bp moves the 5' end of each mate towards its "
+        "nucleosome's dyad, but the positions of '-' mates are their 5' ends in mapping "
+        "mode 5spm alone (-m 5spm): the other modes record the leftmost base of each "
+        "alignment."
+    )
+
+
+def shift_from_peak(peak):
+    """The shift that a strand cross-correlation peaking at peak tells: half
+    of it, rounded half up; DEFAULT_SHIFT for a peak outside VALID_PEAK, or
+    none (None)."""
+    if peak is None or not VALID_PEAK[0] <= peak <= VALID_PEAK[1]:
+        return DEFAULT_SHIFT
+    return int(math.floor(peak / 2 + 0.5))
+
+
+# ---------------------------------------------------------------------------
+# Reading pairs
+# ---------------------------------------------------------------------------
+
+
+def open_pairs(path):
+    """A pairs file, gzipped or not, open for reading as text."""
+    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
+
+
+def read_chromsizes(pairs_file):
+    """The chromosome sizes of a pairs file, from its ``#chromsize:`` lines,
+    in their order."""
+    sizes = {}
+    with open_pairs(pairs_file) as handle:
+        for line in handle:
+            if not line.startswith("#"):
+                break
+            if line.startswith("#chromsize:"):
+                fields = line.split()
+                if len(fields) >= 3:
+                    sizes[fields[1]] = int(fields[2])
+    return sizes
+
+
+def pairs_chunks(pairs_file, chunksize=1_000_000):
+    """The pairs of a pairs file, plain or compressed with gzip, as
+    DataFrames of chunksize pairs: readID, chr1, pos1, chr2, pos2, strand1
+    and strand2."""
+    header = 0
+    with open_pairs(pairs_file) as handle:
+        for line in handle:
+            if not line.startswith("#"):
+                break
+            header += 1
+    try:
+        yield from pd.read_csv(
+            pairs_file,
+            sep="\t",
+            header=None,
+            skiprows=header,
+            usecols=range(len(_COLUMNS)),
+            names=_COLUMNS,
+            dtype={"readID": str, "chr1": str, "chr2": str, "strand1": str, "strand2": str},
+            quoting=csv.QUOTE_NONE,
+            chunksize=chunksize,
+        )
+    except pd.errors.EmptyDataError:
+        return
+
+
+def _hashes(names):
+    """A hash of each read's name: the same in every run and on every
+    platform."""
+    return hash_pandas_object(names, index=False).to_numpy()
+
+
+# ---------------------------------------------------------------------------
+# The shift
+# ---------------------------------------------------------------------------
+
+
+def shift_records(chunk, shift, lengths, columns=("chrom", "pos", "strand"), suffixes="12"):
+    """Move each mate of a chunk of pairs by shift bp towards its dyad: a mate
+    on the forward strand downstream, one on the reverse strand upstream,
+    kept within its chromosome, from 1 to its length.
+
+    The mates are not ordered again: a pair whose mates cross is left for
+    cooler to reflect into the upper triangle, as ``cooler cload pairs``
+    does.
+
+    Parameters
+    ----------
+    chunk : pandas.DataFrame
+        The pairs, 1-based, with a chromosome, a position and a strand column
+        per mate, named by columns and suffixes (chrom1, pos1, strand1, ...).
+    shift : int
+        The shift, in bp.
+    lengths : dict
+        The length of each chromosome; a mate on one it does not name is
+        only kept from going below 1.
+    columns : tuple of str
+        The names of the chromosome, position and strand columns.
+    suffixes : str
+        The suffixes of the two mates.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The chunk, its positions shifted.
+    """
+    chrom, pos, strand = columns
+    chunk = chunk.copy()
+    for mate in suffixes:
+        positions = chunk[pos + mate].to_numpy(dtype=np.int64)
+        forward = chunk[strand + mate].to_numpy() == "+"
+        moved = np.where(forward, positions + shift, positions - shift)
+        ends = chunk[chrom + mate].map(lengths).to_numpy(dtype=float, na_value=np.inf)
+        # A position already out of its chromosome is left out of it, for
+        # cooler to refuse
+        low, high = np.minimum(positions, 1), np.maximum(positions, ends)
+        chunk[pos + mate] = np.clip(moved, low, high).astype(np.int64)
+    return chunk
+
+
+# ---------------------------------------------------------------------------
+# The strand cross-correlation
+# ---------------------------------------------------------------------------
+
+
+def _ends_products(plus, minus, length, lags):
+    """For lags k (consecutive, from 0 up), the number of pairs of a 5' end
+    on the forward strand at x and one on the reverse strand at x + k, on a
+    chromosome of length bp; plus and minus are 1-based positions.
+
+    Sparse ends are matched by searching the sorted positions; dense ones,
+    as on a small genome, by products of their counts per position, a window
+    of the chromosome at a time.
+    """
+    lo, hi = int(lags[0]), int(lags[-1])
+    out = np.zeros(len(lags), dtype=np.float64)
+    if not len(plus) or not len(minus) or length <= 0:
+        return out
+    plus = np.sort(plus.astype(np.int64))
+    minus = np.sort(minus.astype(np.int64))
+    matches = len(plus) * len(minus) * (hi - lo + 1) / length
+    if matches <= length * len(lags) / 8:
+        start = np.searchsorted(minus, plus + lo, side="left")
+        stop = np.searchsorted(minus, plus + hi, side="right")
+        counts = stop - start
+        # Batches of plus ends of about 4 M matches each
+        bounds = np.searchsorted(
+            np.cumsum(counts), np.arange(1, 1 + counts.sum() // 4_000_000) * 4_000_000
+        )
+        for idx in np.split(np.arange(len(plus)), bounds):
+            n = counts[idx]
+            total = int(n.sum())
+            if not total:
+                continue
+            offsets = np.arange(total) - np.repeat(np.cumsum(n) - n, n)
+            lags_found = minus[np.repeat(start[idx], n) + offsets] - np.repeat(plus[idx], n)
+            out += np.bincount(lags_found - lo, minlength=len(lags))
+        return out
+    window = 1 << 22
+    for begin in range(0, length, window):
+        end = min(begin + window, length)
+        size = end - begin
+        p = plus[(plus > begin) & (plus <= end)] - begin - 1
+        m = minus[(minus > begin + lo) & (minus <= end + hi)] - begin - lo - 1
+        p_counts = np.bincount(p, minlength=size).astype(np.float64)
+        m_counts = np.bincount(m, minlength=size + hi - lo).astype(np.float64)
+        for i, k in enumerate(range(lo, hi + 1)):
+            out[i] += p_counts @ m_counts[k - lo : k - lo + size]
+    return out
+
+
+def _variance(positions, length):
+    """The sum of the squared deviations of the counts of 5' ends per
+    position of a chromosome from their mean."""
+    if not len(positions) or length <= 0:
+        return 0.0
+    _, counts = np.unique(positions, return_counts=True)
+    return float(np.sum(counts.astype(np.float64) ** 2) - len(positions) ** 2 / length)
+
+
+class FivePrimeEnds:
+    """The 5' ends of the cis pairs of a pairs file, for the strand
+    cross-correlation: at most max_pairs pairs, those of the smallest hashes
+    of the names of their reads, which also split them in two halves."""
+
+    def __init__(self, max_pairs=MAX_PAIRS):
+        self.max_pairs = max_pairs
+        self.parts = []
+        self.size = 0
+        self.threshold = None
+        self.codes = {}
+
+    def add(self, chunk):
+        """Add the cis pairs of a chunk of pairs (see pairs_chunks)."""
+        cis = chunk[chunk.chr1.to_numpy() == chunk.chr2.to_numpy()]
+        if not len(cis):
+            return
+        hashes = _hashes(cis.readID)
+        if self.threshold is not None:
+            kept = hashes <= self.threshold
+            cis, hashes = cis[kept], hashes[kept]
+        for name in pd.unique(cis.chr1):
+            self.codes.setdefault(name, len(self.codes))
+        codes = cis.chr1.map(self.codes).to_numpy(dtype=np.int32)
+        self.parts.append(
+            (
+                hashes,
+                codes,
+                cis.pos1.to_numpy(dtype=np.int64),
+                cis.strand1.to_numpy() == "+",
+                cis.pos2.to_numpy(dtype=np.int64),
+                cis.strand2.to_numpy() == "+",
+            )
+        )
+        self.size += len(hashes)
+        if self.size > self.max_pairs * 3 // 2:
+            self._keep_smallest()
+
+    def _keep_smallest(self):
+        columns = [np.concatenate(column) for column in zip(*self.parts)]
+        if len(columns[0]) > self.max_pairs:
+            kept = np.argpartition(columns[0], self.max_pairs - 1)[: self.max_pairs]
+            columns = [column[kept] for column in columns]
+            self.threshold = columns[0].max()
+        self.parts = [tuple(columns)]
+        self.size = len(columns[0])
+
+    @property
+    def pairs(self):
+        """The number of pairs kept."""
+        if self.size > self.max_pairs:
+            self._keep_smallest()
+        return self.size
+
+    def cross_correlation(self, lags, lengths=None):
+        """The strand cross-correlation at lags k: the correlation of the
+        counts of 5' ends per position on the forward strand at x with those
+        on the reverse strand at x + k, centred on their means, chromosome by
+        chromosome. The forward ends of half the pairs meet the reverse ends
+        of the other half, and the other way round, so that no pair meets its
+        own mate; the two correlations are averaged.
+
+        Parameters
+        ----------
+        lags : array of int
+            Consecutive lags, from 0 up, in bp.
+        lengths : dict
+            The length of each chromosome; the last position of a 5' end on
+            one it does not name.
+
+        Returns
+        -------
+        numpy.ndarray
+            The correlation at each lag; zeros without ends.
+        """
+        lags = np.asarray(lags, dtype=np.int64)
+        if not self.pairs:
+            return np.zeros(len(lags))
+        hashes, codes, pos1, plus1, pos2, plus2 = self.parts[0]
+        # The pairs of each chromosome, together
+        order = np.argsort(codes, kind="stable")
+        bounds = np.flatnonzero(np.diff(codes[order])) + 1
+        names = {code: name for name, code in self.codes.items()}
+        lengths = lengths or {}
+        total = np.zeros((2, len(lags)))
+        var_plus, var_minus = np.zeros(2), np.zeros(2)
+        for on in np.split(order, bounds):
+            ends = np.concatenate([pos1[on], pos2[on]])
+            forward = np.concatenate([plus1[on], plus2[on]])
+            half = np.tile((hashes[on] & 1).astype(bool), 2)
+            length = int(lengths.get(names[codes[on[0]]], ends.max()))
+            for plus_half in (0, 1):
+                plus = ends[forward & (half == plus_half)]
+                minus = ends[~forward & (half != plus_half)]
+                products = _ends_products(plus, minus, length, lags)
+                # Centred on the means of the counts: what the overlap of the
+                # two strands, shorter by k, holds of their products by chance
+                products -= len(plus) * len(minus) * (length - lags) / length**2
+                total[plus_half] += products
+                var_plus[plus_half] += _variance(plus, length)
+                var_minus[plus_half] += _variance(minus, length)
+        norms = np.sqrt(var_plus * var_minus)
+        curves = [t / n if n > 0 else np.zeros(len(lags)) for t, n in zip(total, norms)]
+        return (curves[0] + curves[1]) / 2
+
+
+def peak_lag(lags, correlation, search=SEARCH_LAGS):
+    """The lag, within search, at which the correlation, smoothed over 5 bp,
+    is highest; None if it is nowhere above 0."""
+    lags = np.asarray(lags)
+    smooth = np.convolve(correlation, np.ones(5) / 5, mode="same")
+    within = (lags >= search[0]) & (lags <= search[1])
+    if not within.any() or smooth[within].max() <= 0:
+        return None
+    return int(lags[within][np.argmax(smooth[within])])
+
+
+def strand_cross_correlation(pairs_file, lags=None, lengths=None, max_pairs=MAX_PAIRS):
+    """The strand cross-correlation of the 5' ends of the cis pairs of a
+    pairs file (see FivePrimeEnds.cross_correlation).
+
+    Parameters
+    ----------
+    pairs_file : str
+        A pairs file of 5' ends (mapping mode 5spm), plain or compressed.
+    lags : array of int
+        Consecutive lags from 0 up, in bp; SEARCH_LAGS by default.
+    lengths : dict
+        The length of each chromosome; by default, those of the file's
+        ``#chromsize`` lines.
+    max_pairs : int
+        The pairs it is measured on, at most.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        The lags, and the correlation at each.
+    """
+    lags = np.arange(SEARCH_LAGS[0], SEARCH_LAGS[1] + 1) if lags is None else np.asarray(lags)
+    ends = FivePrimeEnds(max_pairs)
+    for chunk in pairs_chunks(pairs_file):
+        ends.add(chunk)
+    lengths = read_chromsizes(pairs_file) if lengths is None else lengths
+    return lags, ends.cross_correlation(lags, lengths)
+
+
+@dataclass(frozen=True)
+class ShiftEstimate:
+    """A nucleosome shift estimated from a library.
+
+    Attributes
+    ----------
+    shift : int
+        The shift, in bp: half of peak, or DEFAULT_SHIFT when peak is None or
+        outside VALID_PEAK.
+    peak : int or None
+        F, where the strand cross-correlation peaks within SEARCH_LAGS; None
+        when it is nowhere above 0.
+    pairs : int
+        The cis pairs it was measured on.
+    """
+
+    shift: int
+    peak: int | None
+    pairs: int
+
+    @property
+    def valid(self):
+        """Whether the shift is half of the peak, rather than DEFAULT_SHIFT."""
+        return self.peak is not None and VALID_PEAK[0] <= self.peak <= VALID_PEAK[1]
+
+
+def estimate_shift(pairs_file, lengths=None, max_pairs=MAX_PAIRS):
+    """Estimate the nucleosome shift h of a Micro-C library, from a pairs file
+    of 5' ends (mapping mode 5spm): half of F, the lag between 80 and 220 bp
+    at which its strand cross-correlation peaks (strand_cross_correlation).
+
+    Parameters
+    ----------
+    pairs_file : str
+        The pairs: the final ones of a run, its duplicates removed.
+    lengths : dict
+        The length of each chromosome; by default, those of the file's
+        ``#chromsize`` lines.
+    max_pairs : int
+        The pairs it is measured on, at most.
+
+    Returns
+    -------
+    ShiftEstimate
+    """
+    ends = FivePrimeEnds(max_pairs)
+    for chunk in pairs_chunks(pairs_file):
+        ends.add(chunk)
+    lengths = read_chromsizes(pairs_file) if lengths is None else lengths
+    lags = np.arange(SEARCH_LAGS[0] - 2, SEARCH_LAGS[1] + 3)
+    peak = peak_lag(lags, ends.cross_correlation(lags, lengths))
+    return ShiftEstimate(shift=shift_from_peak(peak), peak=peak, pairs=ends.pairs)

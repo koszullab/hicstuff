@@ -56,8 +56,10 @@ hpi.full_pipeline(
 | `--outdir`, `--tmpdir` | `out_dir`, `tmp_dir` |
 | any other `--option-name` | `option_name` |
 
-Unlike the command, `full_pipeline` does not turn `mnase` or `dnase` into a
-fragment size: give `enzyme=100`. Several pairs of FASTQ files are lists of
+`full_pipeline` turns `mnase` and `dnase`, in any case, into chunks of 100 bp,
+as the command does, and its log's header names the nuclease;
+`nucleosome_shift` is `--nucleosome-shift` (see
+[Micro-C libraries](micro-c.md)). Several pairs of FASTQ files are lists of
 paths, the R1 files in `input1` and the R2 files in `input2`, in the same
 order: `full_pipeline` does not split commas or expand patterns, which
 `split_inputs` does as the command does.

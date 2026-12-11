@@ -98,6 +98,19 @@ Both store the upper triangle of the map, and raw counts. `convert`, `rebin`
 and `subsample` write cool files with the `size` and `gc_content` columns as
 well, when they know them, and record hicstuff's version in the metadata.
 
+The cool map of a run whose mates were moved to the dyads of their
+nucleosomes (`--nucleosome-shift`, see
+[Micro-C libraries](guides/micro-c.md)) holds the shift in its metadata, at
+every resolution of a `.mcool` (`cooler info --metadata`):
+
+| Key | Value |
+|---|---|
+| `nucleosome_shift_bp` | The shift, in bp: each mate on the forward strand was moved this much downstream, each on the reverse strand upstream |
+| `nucleosome_shift_source` | `auto`, estimated from the run's pairs, or `user`, given by `--nucleosome-shift` |
+| `nucleosome_fragment_length_bp` | With `auto`: F, the lag in bp at which the strand cross-correlation of the 5' ends peaks, of which the shift is half; the shift is 73 bp when F is outside 100 to 200 bp. Left out without a peak |
+
+The cool map of a run without a shift has none of these keys.
+
 ## metacool
 
 From 50,000 contigs in the map, as a metagenome assembly may have, or with
@@ -233,7 +246,14 @@ in-process, or in mapping mode `5spm`. `hicstuff stats` reads the statistics
 of the run from the log.
 
 The header holds what the run was given: the `enzyme` line of a run given no
-`--enzyme` is empty. The run's first lines, after the header, say that it
+`--enzyme` is empty, and that of a run given `mnase` or `dnase`, in any case,
+names the nuclease in lower case, the line after the header the 100 bp chunks
+it cuts the genome into (`Enzyme is 'mnase', setting chunk size to 100 bp.`).
+A run whose cool map is shifted to the dyads of its nucleosomes logs the
+shift, and where it comes from, before it builds the map:
+`Nucleosome shift: 73 bp (strand cross-correlation peak at 146 bp).`, or
+`(given by --nucleosome-shift)`, or, without a peak between 100 and 200 bp,
+`(default, as the strand cross-correlation tells none)`. The run's first lines, after the header, say that it
 infers its enzymes from its first reads, then what the reads told: the
 enzymes, and for each the reads with its ligation junction and those that
 start at its cut site; or the strongest of the enzymes tested, with a warning,
@@ -299,7 +319,7 @@ mapped_reads_pct    89.38
 | | `written` | | When it was written, in local time | |
 | `run` | `version` | | The version of hicstuff that ran the pipeline, from the log's header | |
 | | `started` | | When the run started | |
-| | `enzyme` | | `--enzyme`; for a run given none, what its log says it cut the genome with: the enzymes it inferred from its reads, or the size of its chunks (`5000`) | |
+| | `enzyme` | | `--enzyme`, `mnase` and `dnase` in lower case; for a run given none, what its log says it cut the genome with: the enzymes it inferred from its reads, or the size of its chunks (`5000`) | |
 | | `input1`, `input2` | | The run's inputs | |
 | | `genome` | | Its reference (the header's `ref`) | |
 | | `aligner` | | The header's `aligner` line: bwa in-process, or mapping mode `5spm` | |

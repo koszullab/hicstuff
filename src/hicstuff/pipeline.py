@@ -3,9 +3,11 @@ Handle generation of graal-compatible contact maps from fastq files.
 cmdoret, 20190322
 """
 
+import contextlib
 import csv
 import glob
 import gzip
+import json
 import logging
 import multiprocessing
 import os
@@ -39,6 +41,7 @@ import hicstuff.filter as hcf
 import hicstuff.io as hio
 import hicstuff.iteralign as hci
 import hicstuff.log as hcl
+import hicstuff.mnase as hmn
 import hicstuff.report as hrep
 import hicstuff.stats as hcs
 from hicstuff import __version__
@@ -1053,7 +1056,140 @@ def _run_cooler_cload_pairs(bins, pairs_file, cool_file):
     )
 
 
-def pairs2cool(pairs_file, cool_file, bins_file, exclude):
+@contextlib.contextmanager
+def _cooler_warnings_only():
+    """Keep cooler's progress records out of hicstuff's log, as _run_cooler
+    does; its warnings are kept."""
+    cooler_logger = logging.getLogger("cooler")
+    level = cooler_logger.level
+    cooler_logger.setLevel(logging.WARNING)
+    try:
+        yield
+    finally:
+        cooler_logger.setLevel(level)
+
+
+def _cooler_bins(bins):
+    """The bins of a BINS argument of `cooler cload pairs`, as it reads them:
+    the path of a BED-like file of bins, or ``<chromsizes file>:<bin size>``."""
+    path, _, binsize = str(bins).rpartition(":")
+    if path and binsize.isdigit() and os.path.exists(path):
+        chromsizes = cooler.util.read_chromsizes(path, all_names=True)
+        return cooler.util.binnify(chromsizes, int(binsize))
+    return pd.read_csv(
+        bins, sep="\t", names=["chrom", "start", "end"], usecols=[0, 1, 2], dtype={"chrom": str}
+    )
+
+
+def _cload_shifted_pairs(
+    bins, pairs_file, cool_file, shift, metadata=None, tmp_dir=None, chunksize=5_000_000
+):
+    """
+    Make a cool file from a hicstuff pairs file of 5' ends, each mate moved by
+    shift bp towards the dyad of its nucleosome (hicstuff.mnase.shift_records)
+    as its chunks are read, and count them as `cooler cload pairs` does: the
+    same bins, the pairs whose mates cross reflected into the upper triangle,
+    the pairs on contigs without bins left out. The pairs file is not changed.
+
+    Parameters
+    ----------
+    bins : str
+        The BINS of `cooler cload pairs`: a BED-like bins file or a
+        ``chromsizes:binsize`` string.
+    pairs_file : str
+        The pairs: readID chr1 pos1 chr2 pos2 strand1 strand2 [frag1 frag2],
+        1-based, plain or compressed with gzip.
+    cool_file : str
+        The cool file to write.
+    shift : int
+        The shift, in bp; 0 counts the pairs as they are.
+    metadata : dict or None
+        Stored in the cool file's metadata.
+    tmp_dir : str or None
+        Where cooler writes the cool files of the chunks, which it merges.
+    chunksize : int
+        The pairs read at a time.
+    """
+    from cooler.create import aggregate_records, create_cooler, sanitize_records
+
+    bins = _cooler_bins(bins)
+    lengths = bins.groupby("chrom", observed=True, sort=False)["end"].max().to_dict()
+    sanitize = sanitize_records(
+        bins,
+        schema="pairs",
+        decode_chroms=True,
+        is_one_based=True,
+        tril_action="reflect",
+        sort=True,
+        validate=True,
+    )
+    aggregate = aggregate_records(count=True, sort=False)
+
+    def chunks():
+        columns = ["chrom1", "pos1", "chrom2", "pos2", "strand1", "strand2"]
+        header = 0
+        with hmn.open_pairs(pairs_file) as handle:
+            for line in handle:
+                if not line.startswith("#"):
+                    break
+                header += 1
+        reader = pd.read_csv(
+            pairs_file,
+            sep="\t",
+            header=None,
+            skiprows=header,
+            usecols=range(1, 7),
+            names=columns,
+            dtype={
+                "chrom1": str,
+                "pos1": np.int64,
+                "chrom2": str,
+                "pos2": np.int64,
+                "strand1": "category",
+                "strand2": "category",
+            },
+            quoting=csv.QUOTE_NONE,
+            chunksize=chunksize,
+        )
+        for chunk in reader:
+            chunk = hmn.shift_records(chunk, shift, lengths)
+            yield aggregate(sanitize(chunk.drop(columns=["strand1", "strand2"])))
+
+    what = f"Counting the pairs of {pairs_file}, shifted by {shift} bp, into {cool_file}"
+    with _cooler_warnings_only():
+        try:
+            create_cooler(
+                cool_file,
+                bins,
+                chunks(),
+                columns=["count"],
+                metadata=metadata,
+                mergebuf=chunksize,
+                max_merge=200,
+                temp_dir=tmp_dir,
+                boundscheck=True,
+                triucheck=False,
+                dupcheck=False,
+                ensure_sorted=False,
+                symmetric_upper=True,
+                ordered=False,
+                mode="w",
+            )
+        except Exception as err:
+            raise RuntimeError(f"{what} failed: {err}") from err
+
+
+def _cload_pairs(bins, pairs_file, cool_file, shift=0, metadata=None, tmp_dir=None):
+    """Make a cool file from a hicstuff pairs file: with `cooler cload pairs`,
+    or, its mates shifted by shift bp towards the dyads of their nucleosomes,
+    with _cload_shifted_pairs."""
+    if shift:
+        _cload_shifted_pairs(bins, pairs_file, cool_file, shift, metadata, tmp_dir)
+    else:
+        _run_cooler_cload_pairs(bins, pairs_file, cool_file)
+
+
+def pairs2cool(pairs_file, cool_file, bins_file, exclude, shift=0, metadata=None, tmp_dir=None):
     """
     Make a cooler file from the pairs file. See: https://github.com/mirnylab/cooler/ for more informations.
 
@@ -1066,6 +1202,16 @@ def pairs2cool(pairs_file, cool_file, bins_file, exclude):
         Path to the output cool file name to generate.
     bins_file : str
         Path to the file containing genomic segmentation information. (fragments_list.txt).
+    exclude : None or str
+        The contigs to leave out of the matrix, comma-separated.
+    shift : int
+        Move each mate of the pairs, 5' ends, by this many bp towards the
+        dyad of its nucleosome, by strand, as they are read (see
+        hicstuff.mnase); 0 does not, and runs `cooler cload pairs`.
+    metadata : dict or None
+        Stored in the cool file's metadata, with a shift alone.
+    tmp_dir : str or None
+        Where cooler writes its temporary files, with a shift alone.
     """
 
     # Exclude some chromosomes from bins
@@ -1077,12 +1223,14 @@ def pairs2cool(pairs_file, cool_file, bins_file, exclude):
 
     # Make cool
     try:
-        _run_cooler_cload_pairs(bins_tmp, pairs_file, cool_file)
+        _cload_pairs(bins_tmp, pairs_file, cool_file, shift, metadata, tmp_dir)
     finally:
         os.remove(bins_tmp)
 
 
-def pairs2binnedcool(pairs_file, cool_file, binning, info_contigs, exclude):
+def pairs2binnedcool(
+    pairs_file, cool_file, binning, info_contigs, exclude, shift=0, metadata=None, tmp_dir=None
+):
     """
     Make a *binned* cooler file from the pairs file. See: https://github.com/mirnylab/cooler/ for more informations.
 
@@ -1101,6 +1249,14 @@ def pairs2binnedcool(pairs_file, cool_file, binning, info_contigs, exclude):
         The path to the contigs info file
     exclude : None or str
         The contigs to leave out of the matrix, comma-separated.
+    shift : int
+        Move each mate of the pairs, 5' ends, by this many bp towards the
+        dyad of its nucleosome, by strand, as they are read (see
+        hicstuff.mnase); 0 does not, and runs `cooler cload pairs`.
+    metadata : dict or None
+        Stored in the cool file's metadata, with a shift alone.
+    tmp_dir : str or None
+        Where cooler writes its temporary files, with a shift alone.
     """
     if isinstance(binning, str):
         # The bins of the BED file on the contigs of the matrix, in its order
@@ -1109,7 +1265,7 @@ def pairs2binnedcool(pairs_file, cool_file, binning, info_contigs, exclude):
             bins_tmp, sep="\t", header=False, index=False
         )
         try:
-            _run_cooler_cload_pairs(bins_tmp, pairs_file, cool_file)
+            _cload_pairs(bins_tmp, pairs_file, cool_file, shift, metadata, tmp_dir)
         finally:
             os.remove(bins_tmp)
         return
@@ -1123,7 +1279,9 @@ def pairs2binnedcool(pairs_file, cool_file, binning, info_contigs, exclude):
 
     # Run `cooler cload pairs`
     try:
-        _run_cooler_cload_pairs(chroms_tmp + ":" + str(binning), pairs_file, cool_file)
+        _cload_pairs(
+            chroms_tmp + ":" + str(binning), pairs_file, cool_file, shift, metadata, tmp_dir
+        )
     finally:
         os.remove(chroms_tmp)
 
@@ -1271,6 +1429,84 @@ def cool2mcool(cool_file, output_file):
 
     # Run cooler zoomify
     cooler.zoomify_cooler(clr.filename, output_file, multires, chunksize=10000000)
+    # The metadata of the cool file, a nucleosome shift's, at every
+    # resolution, whether cooler's version copies them there or not
+    metadata = clr.info.get("metadata") or {}
+    if metadata:
+        _store_metadata(output_file, metadata)
+
+
+def _store_metadata(mcool_file, metadata):
+    """Add metadata to that of each resolution of a mcool file."""
+    groups = cooler.fileops.list_coolers(mcool_file)
+    with cooler.util.open_hdf5(mcool_file, "r+") as f:
+        for group in groups:
+            attrs = f[group].attrs
+            stored = attrs.get("metadata", "{}")
+            if isinstance(stored, bytes):
+                stored = stored.decode()
+            attrs["metadata"] = json.dumps({**(json.loads(stored) or {}), **metadata})
+
+
+def _nucleosome_shift(nucleosome_shift, pairs_file, info_contigs):
+    """The nucleosome shift of a run, in bp, logged, and the metadata of its
+    cool matrix that records it.
+
+    Parameters
+    ----------
+    nucleosome_shift : int or str
+        A number of bp, as given (source user), or "auto", estimated from
+        pairs_file (see hicstuff.mnase.estimate_shift).
+    pairs_file : str
+        The run's final pairs, of 5' ends.
+    info_contigs : str
+        The run's contigs file, whose lengths bound the 5' ends.
+
+    Returns
+    -------
+    tuple
+        The shift, and the metadata: nucleosome_shift_bp,
+        nucleosome_shift_source (auto or user) and, estimated with a peak,
+        nucleosome_fragment_length_bp, the lag at which the strand
+        cross-correlation peaks.
+    """
+    if nucleosome_shift != "auto":
+        logger.info("Nucleosome shift: %d bp (given by --nucleosome-shift).", nucleosome_shift)
+        return nucleosome_shift, {
+            "nucleosome_shift_bp": nucleosome_shift,
+            "nucleosome_shift_source": "user",
+        }
+    contigs = pd.read_csv(info_contigs, sep="\t", usecols=[0, 1], dtype={"contig": str})
+    estimate = hmn.estimate_shift(pairs_file, dict(zip(contigs.contig, contigs.length)))
+    metadata = {"nucleosome_shift_bp": estimate.shift, "nucleosome_shift_source": "auto"}
+    if estimate.peak is not None:
+        metadata["nucleosome_fragment_length_bp"] = estimate.peak
+    if estimate.valid:
+        logger.info(
+            "Nucleosome shift: %d bp (strand cross-correlation peak at %d bp).",
+            estimate.shift,
+            estimate.peak,
+        )
+        return estimate.shift, metadata
+    low, high = hmn.VALID_PEAK
+    told = (
+        f"peaks at {estimate.peak} bp, outside {low} to {high} bp"
+        if estimate.peak is not None
+        else "has no peak between {} and {} bp".format(*hmn.SEARCH_LAGS)
+    )
+    logger.warning(
+        "The strand cross-correlation of the 5' ends of the %d cis pairs %s: the nucleosome "
+        "shift is %d bp, half the 146 bp between the 5' ends of the two reads of a nucleosome, "
+        "which wraps 147 bp.",
+        estimate.pairs,
+        told,
+        estimate.shift,
+    )
+    logger.info(
+        "Nucleosome shift: %d bp (default, as the strand cross-correlation tells none).",
+        estimate.shift,
+    )
+    return estimate.shift, metadata
 
 
 def _balancing_args(balancing_args, threads=1):
@@ -1785,6 +2021,7 @@ def full_pipeline(
     cmd=None,
     report=True,
     sequences=True,
+    nucleosome_shift="auto",
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -1827,7 +2064,9 @@ def full_pipeline(
         blank.
     enzyme : int, str or None
         The restriction enzyme, or several separated by commas (DpnII,HinfI),
-        or a fragment size in bp. A metacool matrix stores the enzymes in its
+        or a fragment size in bp; mnase or dnase, in any case, cut the genome
+        into chunks of 100 bp, the log's header naming the nuclease, in lower
+        case. A metacool matrix stores the enzymes in its
         metadata (see pairs2metacool). None, the default, infers them from
         the first reads, as hicstuff enzyme does (hicstuff.enzyme): the log's
         header has an empty enzyme, its first lines a summary of what the
@@ -1945,6 +2184,20 @@ def full_pipeline(
         the other formats given; with the default format, False raises
         DefaultMatrixError when it is cool, which stores no sequences, once
         the genome is read, before the reads are aligned.
+    nucleosome_shift : str, int or None
+        How far each mate of an MNase library (Micro-C) is moved towards the
+        dyad of its nucleosome, by strand, when the cool matrix is built:
+        "auto", "none" (or None, or 0), or a number of bp up to
+        hicstuff.mnase.MAX_SHIFT (see hicstuff.mnase). "auto" estimates it
+        from the final pairs of a run given enzyme mnase in mapping mode
+        5spm, and shifts nothing in other runs; a number shifts the pairs of
+        any run in mapping mode 5spm, whose pairs record the 5' ends of the
+        mates, and raises ValueError in the other modes, before the run
+        writes anything. The shift, its source (auto or user) and the peak it
+        was estimated from are stored in the metadata of the cool matrix
+        (nucleosome_shift_bp, nucleosome_shift_source and
+        nucleosome_fragment_length_bp). The pairs files keep the positions as
+        aligned, and graal, bg2 and metacool matrices are not shifted.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -2001,6 +2254,22 @@ def full_pipeline(
         if _binned(binning):
             # Fail now on invalid balancing arguments, not after the alignment
             _balancing_args(balancing_args)
+    # A nucleosome shift moves the 5' ends of the mates, which the pairs of
+    # mapping mode 5spm alone record
+    try:
+        nucleosome_shift = hmn.parse_shift(nucleosome_shift)
+    except ValueError as err:
+        logger.error(str(err))
+        raise
+    if nucleosome_shift not in ("auto", 0) and mapping != "5spm":
+        msg = hmn.shift_needs_five_prime(nucleosome_shift)
+        logger.error(msg)
+        raise ValueError(msg)
+    # mnase and dnase, in any case, cut the genome into chunks: the log's
+    # header names the nuclease, the line after it the chunks
+    nuclease = None
+    if isinstance(enzyme, str) and enzyme.strip().lower() in hmn.NUCLEASES:
+        nuclease = enzyme = enzyme.strip().lower()
 
     # Pipeline can start from 3 input types
     start_time = datetime.now()
@@ -2176,6 +2445,9 @@ def full_pipeline(
     # The enzymes, when the run was given none: those its first reads tell,
     # or chunks of DEFAULT_CHUNK bp. Its log says which, after its header.
     inference = None
+    if nuclease is not None:
+        logger.info("Enzyme is '%s', setting chunk size to %d bp.", nuclease, hmn.NUCLEASE_CHUNK)
+        enzyme = hmn.NUCLEASE_CHUNK
     if enzyme is None:
         enzyme, inference = _enzymes_of_run(
             for_files, rev_files, from_reads=start_stage == 0, filter_events=filter_events
@@ -2618,6 +2890,27 @@ def full_pipeline(
             pairs_count,
         )
 
+    # The nucleosome shift: given, or, auto, estimated from the final pairs of
+    # an MNase library in mapping mode 5spm, whose pairs record the 5' ends of
+    # the mates. A cool matrix alone is shifted.
+    if nucleosome_shift == "auto" and not (nuclease == "mnase" and mapping == "5spm"):
+        if nuclease == "mnase" and mat_fmt == "cool":
+            logger.info(
+                "The pairs record the leftmost base of each mate, not its 5' end: the contacts "
+                "are not moved to the dyads of their nucleosomes. Map with -m 5spm to centre "
+                "them on the dyads (--nucleosome-shift)."
+            )
+        nucleosome_shift = 0
+    shift, shift_metadata = 0, None
+    if nucleosome_shift and mat_fmt == "cool":
+        shift, shift_metadata = _nucleosome_shift(nucleosome_shift, use_pairs, info_contigs)
+    elif nucleosome_shift and mat_fmt != "none":
+        logger.info(
+            "The nucleosome shift applies to the cool matrix alone: the %s matrix holds the "
+            "contacts of the pairs as aligned.",
+            mat_fmt,
+        )
+
     if mat_fmt == "metacool":
         pairs2metacool(
             use_pairs,
@@ -2640,12 +2933,21 @@ def full_pipeline(
         # If binning is **not** set, parse the pairs into a **un-binned** cool
         if not _binned(binning):
             ## THIS NEEDS TO BE FIXED AT SOME POINT
-            pairs2cool(use_pairs, mat, fragments_list, exclude)
+            pairs2cool(use_pairs, mat, fragments_list, exclude, shift, shift_metadata, tmp_dir)
 
         # If binning is set, proceed to bin the pairs instead
         else:
             cool_file = os.path.splitext(mat)[0] + ".cool"
-            pairs2binnedcool(use_pairs, cool_file, binning, info_contigs, exclude)
+            pairs2binnedcool(
+                use_pairs,
+                cool_file,
+                binning,
+                info_contigs,
+                exclude,
+                shift,
+                shift_metadata,
+                tmp_dir,
+            )
             mat = cool_file
 
             # Zoomify a cool matrix binned at a bin size, but with zoomify False

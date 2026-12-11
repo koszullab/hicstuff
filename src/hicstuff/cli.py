@@ -27,6 +27,7 @@ import hicstuff.filter as hcf
 import hicstuff.hicstuff as hcs
 import hicstuff.io as hio
 import hicstuff.iteralign as hci
+import hicstuff.mnase as hmn
 import hicstuff.pipeline as hpi
 import hicstuff.report as hrep
 import hicstuff.stats as hcstats
@@ -97,6 +98,7 @@ click.rich_click.OPTION_GROUPS = {
                 "--matrix",
                 "--no-sequences",
                 "--no-cleanup",
+                "--nucleosome-shift",
                 "--outdir",
                 "--quality-min",
                 "--remove-centromeres",
@@ -1000,6 +1002,19 @@ class _Binning(click.ParamType):
             self.fail(str(err), param, ctx)
 
 
+class _NucleosomeShift(click.ParamType):
+    """The --nucleosome-shift of the pipeline: auto, none or a number of bp
+    (see hicstuff.mnase.parse_shift)."""
+
+    name = "nucleosome_shift"
+
+    def convert(self, value, param, ctx):
+        try:
+            return hmn.parse_shift(value)
+        except ValueError as err:
+            self.fail(str(err), param, ctx)
+
+
 @cli.command("pipeline")
 @click.argument("inputs", nargs=-1, required=True, metavar="INPUT1... [INPUT2...]")
 @click.option(
@@ -1130,6 +1145,18 @@ class _Binning(click.ParamType):
 )
 @click.option("-n", "--no-cleanup", is_flag=True, help="Keep intermediary files.")
 @click.option(
+    "--nucleosome-shift",
+    default="auto",
+    show_default=True,
+    type=_NucleosomeShift(),
+    metavar="auto|INT|none",
+    help="Move each mate of an MNase library (Micro-C) this many bp towards the dyad of its "
+    "nucleosome, by strand, as the cool matrix is built: auto measures it on the pairs of a "
+    "run with -e mnase and -m 5spm, and shifts nothing in other runs; INT, from 0 to "
+    f"{hmn.MAX_SHIFT}, needs -m 5spm, whose pairs record the 5' end of each mate. The pairs "
+    "files keep the positions as aligned.",
+)
+@click.option(
     "-o",
     "--outdir",
     default=None,
@@ -1219,6 +1246,7 @@ def pipeline(
     zoomify,
     skip_count,
     aligner_backend,
+    nucleosome_shift,
 ):
     """Run the full Hi-C pipeline from FASTQ to contact matrix, or to pairs with -M none.
 
@@ -1240,6 +1268,12 @@ def pipeline(
     Example — infer the enzymes from the reads (without --enzyme):
 
         hicstuff pipeline --binning 1000 --genome ref.fa R1.fq.gz R2.fq.gz
+
+    \b
+    Example — a Micro-C library, its contacts moved to the dyads of their
+    nucleosomes (--nucleosome-shift auto):
+
+        hicstuff pipeline -m 5spm -e mnase -b 100 -g ref.fa R1.fq.gz R2.fq.gz
 
     \b
     Example — read the lanes of a library as one library:
@@ -1285,9 +1319,11 @@ def pipeline(
             f"--no-sequences is an option of the metacool matrix, which stores the sequences of "
             f"its contigs: --matrix {matrix} stores none."
         )
-    if enzyme in ("mnase", "dnase"):
-        logger.info("Enzyme is '%s', setting chunk size to 100 bp.", enzyme)
-        enzyme = "100"
+    # A nucleosome shift moves the 5' ends of the mates, which the pairs of
+    # mapping mode 5spm alone record. mnase and dnase are turned into chunks of
+    # 100 bp by the pipeline, which logs it.
+    if nucleosome_shift not in ("auto", 0) and mapping != "5spm":
+        raise click.UsageError(hmn.shift_needs_five_prime(nucleosome_shift))
     if outdir is None:
         outdir = os.getcwd()
     try:
@@ -1328,6 +1364,7 @@ def pipeline(
             aligner_backend=aligner_backend,
             cmd=_command_line(),
             sequences=not no_sequences,
+            nucleosome_shift=nucleosome_shift,
         )
     except hpi.DefaultMatrixError as error:
         # Found once the genome is read: the default matrix, metacool from
