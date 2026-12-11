@@ -17,7 +17,8 @@ hicstuff pipeline --mapping 5spm --filter --plot --enzyme DpnII --genome genome.
 `--filter` (`-f`) estimates two thresholds from the library, removes the
 uncuts, loops and impossible pairs, and builds the map from the pairs left,
 which it writes as `valid_idx_filtered.pairs.gz`. It needs a restriction
-enzyme: with a fragment size, the run refuses it. The log records the
+enzyme: with a fragment size, `mnase` or `dnase`, which cut at no site, the
+run refuses it. The log records the
 thresholds and what was removed; on the test library of the
 [Quickstart](../quickstart.md):
 

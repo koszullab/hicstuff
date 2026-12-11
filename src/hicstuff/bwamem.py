@@ -420,7 +420,7 @@ def _truncated(query, length):
 
 
 def iterative_align(
-    reads, index, out_bam, threads=1, min_len=20, min_qual=30, read_len=None, batch_size=BATCH_SIZE
+    reads, index, out_bam, threads=1, min_len=40, min_qual=30, read_len=None, batch_size=BATCH_SIZE
 ):
     """Align the reads of a fastq file iteratively with bwa mem in-process,
     as :func:`hicstuff.iteralign.iterative_align` does with the bwa program,
@@ -443,7 +443,8 @@ def iterative_align(
     threads : int
         Threads of bwa mem and of BAM compression and sorting.
     min_len : int
-        Length of the reads in the first round.
+        Length of the reads in the first round: 40 by default, as iteralign
+        (a 20 bp read scores 20 at most, below bwa mem's -T 30).
     min_qual : int
         Mapping quality from which an alignment is kept.
     read_len : int

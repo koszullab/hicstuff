@@ -40,11 +40,18 @@ default.
 ### `iterative`
 
 A mate that spans a ligation junction is made of two loci, and may align to
-neither. In iterative mode, each mate is first truncated to its first 20
+neither. In iterative mode, each mate is first truncated to its first 40
 bases and aligned; those that do not align with a mapping quality of at least
 `--quality-min` are extended by 20 bases and aligned again, and so on up to
 their full length. The length of the reads is that of the first read, unless
 `--read-len` (`-R`) gives it, for files of reads of several lengths.
+
+The first round is at 40 bases because none of the aligners aligns a read of
+20: bowtie2 `--very-sensitive-local` needs a score of 20 + 8 ln 20 ≈ 44
+(`--score-min G,20,8`), which 20 matching bases, at 2 each, do not reach (40);
+bwa mem keeps the alignments that score 30 (`-T 30`), and 20 matching bases
+score 20; minimap2's `sr` preset seeds its alignments with 21-mers. Reads
+shorter than 40 bases are aligned at their length, then at full length.
 
 ### `cutsite`
 
@@ -127,7 +134,7 @@ Unlike the pipeline, `iteralign` builds no index: for bowtie2 and bwa,
 `--genome` must name an index built beforehand, as above (`genome.fa` once
 `bowtie2-build genome.fa genome.fa` or `bowtie2-build genome.fa genome` has
 run). `--min-len` (`-l`) sets the
-length reads are first truncated to (20 bases), and `--tempdir` (`-T`) where
+length reads are first truncated to (40 bases), and `--tempdir` (`-T`) where
 the truncated reads are written.
 
 ## `hicstuff cutsite`

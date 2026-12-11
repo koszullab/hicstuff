@@ -49,6 +49,29 @@ follow [semantic versioning](https://semver.org).
   shift it estimates (`--nucleosome-shift auto`, the default, see Added);
   `--nucleosome-shift none` writes it as before.
   ([#154](https://github.com/koszullab/hicstuff/pull/154))
+- Iterative mapping (`hicstuff pipeline -m iterative`, `hicstuff iteralign`,
+  `iterative_align` in `hicstuff.iteralign` and `hicstuff.bwamem`) truncates
+  the reads to 40 bp in its first round, rather than 20, then extends them by
+  20 bp as before (40, 60, …). It is a round faster, and writes the same pairs:
+  the round at 20 bp aligned no read. bowtie2 `--very-sensitive-local` needs a
+  score of 20 + 8 ln 20 ≈ 44 (`--score-min G,20,8`), and a 20 bp read scores 40
+  at most (2 per base); bwa mem outputs from a score of 30 (`-T 30`), and a
+  20 bp read scores 20 at most; minimap2's `sr` preset seeds with 21-mers. On a
+  simulated library of 200,000 pairs, all of them were left after that round
+  with bowtie2 and bwa. `--min-len` (`-l`) of `hicstuff iteralign`, and
+  `min_len`, still set it.
+  ([#153](https://github.com/koszullab/hicstuff/pull/153))
+
+### Fixed
+
+- `hicstuff pipeline -f` refuses `-e mnase` and `-e dnase`, in any case, as it
+  refused a chunk size: they cut the genome into chunks of 100 bp, at no
+  restriction site, which it filtered as restriction fragments, the uncuts and
+  loops of chunks. `full_pipeline` refuses them too, and a chunk size, with
+  `filter_events=True`, raising `ValueError` before the run writes anything;
+  the command line exits with the same message: "Filtering 3C events (-f)
+  needs restriction enzymes: MNase, DNase and chunk sizes cut at no site."
+  ([#153](https://github.com/koszullab/hicstuff/pull/153))
 
 ## [4.2.0] - 2026-12-11
 

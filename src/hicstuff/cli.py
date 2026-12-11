@@ -308,7 +308,7 @@ def cli():
 @click.option(
     "-l",
     "--min-len",
-    default=20,
+    default=40,
     show_default=True,
     type=int,
     metavar="INT",
@@ -335,8 +335,9 @@ def iteralign(
 ):
     """Iteratively align reads to a reference genome.
 
-    Truncates reads to 20 bp then iteratively extends and re-aligns unmapped
-    reads to maximise the proportion of uniquely aligned reads in a 3C library.
+    Truncates reads to 40 bp then iteratively extends them by 20 bp and
+    re-aligns unmapped reads to maximise the proportion of uniquely aligned
+    reads in a 3C library.
     """
     if tempdir is None:
         tempdir = "."
@@ -1282,8 +1283,10 @@ def pipeline(
         hicstuff pipeline -e DpnII -g ref.fa \\
             L1_R1.fq.gz,L2_R1.fq.gz L1_R2.fq.gz,L2_R2.fq.gz
     """
-    if filter_events and enzyme is not None and enzyme.isdigit():
-        raise click.UsageError("Cannot filter events without specifying a restriction enzyme.")
+    # MNase, DNase and chunk sizes, which cut at no site, are refused before
+    # mnase and dnase are turned into chunks of 100 bp, below
+    if filter_events and hpi._cuts_at_no_site(enzyme):
+        raise click.UsageError(hpi.FILTER_NEEDS_SITES)
     if matfmt is not None:
         if matrix not in (None, matfmt):
             raise click.UsageError(

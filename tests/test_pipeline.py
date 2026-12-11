@@ -2124,6 +2124,27 @@ def test_binned_metacool_needs_the_contigs(tmp_path):
         )
 
 
+@pytest.mark.parametrize("enzyme", [100, "5000", "mnase", "MNase", "dnase", "DNase"])
+def test_full_pipeline_refuses_to_filter_without_restriction_sites(enzyme, tmp_path, caplog):
+    """Filtering 3C events is refused with an enzyme that cuts at no site: a
+    fragment size, mnase or dnase, in any case, before the run writes
+    anything. mnase and dnase were filtered as chunks of 100 bp."""
+    out_dir = tmp_path / "out"
+    with pytest.raises(ValueError, match=f"^{re.escape(hpi.FILTER_NEEDS_SITES)}$"):
+        hpi.full_pipeline(
+            genome="test_data/genome/seq.fa",
+            input1="test_data/valid.pairs",
+            start_stage="pairs",
+            enzyme=enzyme,
+            filter_events=True,
+            out_dir=str(out_dir),
+        )
+    assert not out_dir.exists()
+    assert ("ERROR", hpi.FILTER_NEEDS_SITES) in [
+        (record.levelname, record.getMessage()) for record in caplog.records
+    ]
+
+
 @pytest.mark.parametrize(
     "enzyme, stored",
     [
@@ -2133,9 +2154,10 @@ def test_binned_metacool_needs_the_contigs(tmp_path):
         ("5000", None),
         (5000, None),
         ("mnase", None),
+        ("DNase", None),
         (None, None),
     ],
-    ids=["one", "comma-separated", "list", "size", "size-int", "mnase", "none"],
+    ids=["one", "comma-separated", "list", "size", "size-int", "mnase", "dnase", "none"],
 )
 def test_metacool_stores_the_enzymes(enzyme, stored, tmp_path):
     """A metacool matrix stores the restriction enzymes of the library in its

@@ -15,11 +15,16 @@ record.
 The same reads, named with a ``/1`` or ``/2`` mate suffix, must be realigned
 in every round as others are: bwa mem drops the suffix from the names it
 writes, while bowtie2 and minimap2 keep it.
+
+The first round truncates the reads to 40 bp: none of the aligners aligns a
+read of 20, which the first round truncated them to before, so that the pairs
+are the same.
 """
 
 import collections
 import logging
 import re
+import shutil
 import subprocess as sp
 
 import numpy as np
@@ -28,6 +33,7 @@ import pytest
 
 import hicstuff.iteralign as hci
 import hicstuff.pipeline as hpi
+from tests.conftest import skip_unless_can_align
 
 CHROM_LEN = 10_000
 READ_LEN = 120
@@ -362,3 +368,111 @@ def test_truncate_reads_matches_names_without_mate_suffix(tmp_path):
     out = hci._truncate_reads(str(tmp_path), str(fastq), {"b/1"}, 4, False)
     with pysam.FastxFile(out) as handle:
         assert [entry.name for entry in handle] == ["b/1"]
+
+
+# ---------------------------------------------------------------------------
+# The first round, at 40 bp: no aligner aligns a read of 20
+# ---------------------------------------------------------------------------
+
+#: The commands that iteralign aligns the truncated reads with.
+_TRUNCATED_ROUND = {
+    "bowtie2": "bowtie2 -x {genome} -p 1 --quiet --very-sensitive-local -U {reads}",
+    "bwa": "bwa mem -t 1 -v 1 {genome} {reads}",
+    "minimap2": "minimap2 -x sr -a -t 1 {genome} {reads}",
+}
+
+
+def test_iterative_alignment_starts_at_40_bp():
+    """Iterative alignment truncates the reads to 40 bp first, in the
+    program's and in pybwa's iterative alignment, and in hicstuff iteralign."""
+    import inspect
+
+    import hicstuff.bwamem as hbm
+    from hicstuff.cli import cli
+
+    for function in (hci.iterative_align, hbm.iterative_align):
+        assert inspect.signature(function).parameters["min_len"].default == 40
+    (min_len,) = [p for p in cli.commands["iteralign"].params if p.name == "min_len"]
+    assert min_len.default == 40
+
+
+@pytest.mark.parametrize("aligner", sorted(_TRUNCATED_ROUND))
+def test_no_aligner_aligns_reads_of_20_bp(aligner, synthetic_lib, indexed_genome, tmp_path):
+    """The reads of the synthetic library truncated to 20 bp, as iteralign's
+    first round truncated them before 4.3.0, align nowhere: bowtie2
+    --very-sensitive-local needs a score of 20 + 8 ln 20 = 44 (G,20,8) and 20
+    matching bases score 40; bwa mem outputs from a score of 30 (-T) and they
+    score 20; minimap2's sr preset seeds with 21-mers. At 40 bp, bowtie2 and
+    bwa align almost all of them."""
+    skip_unless_can_align(aligner)
+    if aligner == "bwa" and shutil.which("bwa") is None:
+        pytest.skip("not on PATH: bwa")
+    for length, aligned in ((20, 0), (40, None)):
+        reads = tmp_path / f"reads_{length}.fq"
+        with pysam.FastxFile(str(synthetic_lib.reads1)) as fastq:
+            _write_fastq(reads, [(r.name, r.sequence[:length]) for r in fastq])
+        command = _TRUNCATED_ROUND[aligner].format(genome=indexed_genome, reads=reads)
+        sam = sp.run(command, shell=True, check=True, capture_output=True, text=True).stdout
+        records = [line.split("\t") for line in sam.splitlines() if not line.startswith("@")]
+        primary = [fields for fields in records if not int(fields[1]) & 0x900]
+        assert len(primary) == synthetic_lib.params.n_pairs
+        mapped = sum(not int(fields[1]) & 0x4 for fields in primary)
+        if aligned is not None:
+            assert mapped == aligned
+        elif aligner != "minimap2":
+            # All but the mates of unmappable pairs (R1 is random sequence)
+            assert mapped >= 0.97 * synthetic_lib.params.n_pairs
+
+
+@pytest.mark.parametrize(
+    ("aligner", "backend"),
+    [("bowtie2", None), ("bwa", "binary"), ("bwa", "python"), ("minimap2", None)],
+)
+def test_pairs_are_those_of_a_first_round_at_20_bp(
+    aligner, backend, synthetic_lib, indexed_genome, tmp_path, caplog
+):
+    """Starting at 40 bp writes the pairs that starting at 20 bp wrote, byte
+    for byte: the round at 20 bp aligned no read, and the next rounds are the
+    same (40, 60, ... then full length). It is logged as the first round."""
+    skip_unless_can_align(aligner)
+    if backend == "binary" and shutil.which("bwa") is None:
+        pytest.skip("not on PATH: bwa")
+    caplog.set_level(logging.INFO, logger="hicstuff")
+    n_reads = synthetic_lib.params.n_pairs
+    pairs = {}
+    for min_len in (20, None):
+        bams = []
+        for mate, reads in (("for", synthetic_lib.reads1), ("rev", synthetic_lib.reads2)):
+            work = tmp_path / f"{mate}_{min_len}"
+            work.mkdir()
+            bam = str(tmp_path / f"{mate}_{min_len}.bam")
+            caplog.clear()
+            hci.iterative_align(
+                str(reads),
+                str(work),
+                indexed_genome,
+                1,
+                bam,
+                aligner=aligner,
+                backend=backend,
+                **({} if min_len is None else {"min_len": min_len}),
+            )
+            rounds = re.findall(r"Truncating unaligned reads to (\d+)bp", caplog.text)
+            left = [int(n) for n in re.findall(r"(\d+) reads left to map", caplog.text)]
+            if min_len == 20:
+                # The round at 20 bp aligned no read
+                assert rounds[:2] == ["20", "40"] and left[0] == n_reads
+            else:
+                assert rounds[0] == "40" and not re.search(r"\b20bp", caplog.text)
+            bams.append(bam)
+        pairs[min_len] = tmp_path / f"{min_len}.pairs"
+        hpi.bam2pairs(*bams, str(pairs[min_len]), _info_contigs(synthetic_lib, tmp_path))
+    assert pairs[None].read_bytes() == pairs[20].read_bytes()
+
+
+def _info_contigs(lib, tmp_path):
+    """The info_contigs file of a synthetic library, as bam2pairs reads it."""
+    path = tmp_path / "info_contigs.txt"
+    rows = "".join(f"{name}\t{size}\n" for name, size in lib.chrom_sizes.items())
+    path.write_text("contig\tlength\n" + rows)
+    return str(path)
