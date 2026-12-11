@@ -306,7 +306,7 @@ def cli():
 @click.option(
     "-l",
     "--min-len",
-    default=20,
+    default=40,
     show_default=True,
     type=int,
     metavar="INT",
@@ -333,8 +333,9 @@ def iteralign(
 ):
     """Iteratively align reads to a reference genome.
 
-    Truncates reads to 20 bp then iteratively extends and re-aligns unmapped
-    reads to maximise the proportion of uniquely aligned reads in a 3C library.
+    Truncates reads to 40 bp then iteratively extends them by 20 bp and
+    re-aligns unmapped reads to maximise the proportion of uniquely aligned
+    reads in a 3C library.
     """
     if tempdir is None:
         tempdir = "."

@@ -200,7 +200,7 @@ hicstuff filter --thresholds 4-5 valid_idx.pairs valid_idx_filtered.pairs
 
 ### `iteralign` { #iteralign }
 
-Align the reads of one FASTQ file iteratively: truncated to 20 bases first,
+Align the reads of one FASTQ file iteratively: truncated to 40 bases first,
 then extended by 20 bases at a time while they do not align. **API:**
 `hicstuff.iteralign.iterative_align`. **Guide:**
 [Aligning reads](guides/alignment.md#hicstuff-iteralign).
@@ -215,7 +215,7 @@ hicstuff iteralign [OPTIONS] READS_FQ
 | `-o, --out-bam` | *required* | The BAM file to write. |
 | `-a, --aligner` | `bowtie2` | `bowtie2`, `bwa` or `minimap2`. |
 | `--aligner-backend` | `auto` | How bwa runs, as in [`pipeline`](#pipeline). |
-| `-l, --min-len` | `20` | Length the reads are first truncated to. |
+| `-l, --min-len` | `40` | Length the reads are first truncated to: no aligner aligns a read of 20 bases (see [Aligning reads](guides/alignment.md#iterative)). |
 | `-R, --read-len` | the first read's | Length of the longest reads. |
 | `-t, --threads` | `1` | Threads of the aligner. |
 | `-T, --tempdir` | the current directory | Directory of the temporary files. |

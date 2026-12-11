@@ -32,7 +32,7 @@ def iterative_align(
     n_cpu,
     bam_out,
     aligner="bowtie2",
-    min_len=20,
+    min_len=40,
     min_qual=30,
     read_len=None,
     backend=None,
@@ -40,8 +40,15 @@ def iterative_align(
     """Iterative alignment
 
     Aligns reads iteratively reads of fq_in with bowtie2, minimap2 or bwa. Reads are
-    truncated to the 20 first nucleotides and unmapped reads are extended by 20
+    truncated to the 40 first nucleotides and unmapped reads are extended by 20
     nucleotides and realigned on each iteration.
+
+    The first round is at 40 nucleotides rather than 20, which no aligner can
+    align: bowtie2 --very-sensitive-local needs a score of 20 + 8 ln(20) = 44
+    (--score-min G,20,8), and a 20 bp read scores 40 at most (--ma 2); bwa mem
+    outputs alignments that score 30 (-T 30), and a 20 bp read scores 20 at
+    most (-A 1); minimap2's sr preset seeds with 21-mers (-k 21), which a
+    20 bp read does not hold.
 
     Parameters
     ----------
@@ -60,7 +67,8 @@ def iterative_align(
     aligner : str
         Choose between minimap2, bwa or bowtie2 for the alignment.
     min_len : int
-        The initial length of the fragments to align.
+        The initial length of the fragments to align: 40 by default. Reads no
+        longer than it are aligned at their length, then at full length.
     min_qual : int
         Minimum mapping quality required to keep Hi-C pairs.
     read_len : int

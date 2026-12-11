@@ -30,8 +30,8 @@ COMBOS = [(aligner, mapping) for aligner in ALIGNERS for mapping in MAPPINGS]
 #: of the unique 50-60 bp reads. Mates of at least this length align with
 #: every aligner...
 LONG_READ = 70
-#: ... except when minimap2 aligns them iteratively, i.e. truncated to 20, 40,
-#: 60 bp... first.
+#: ... except when minimap2 aligns them iteratively, i.e. truncated to 40, 60,
+#: 80 bp... first.
 MIN_LONG_READ_RECALL = {("minimap2", "iterative"): 0.8}
 
 
