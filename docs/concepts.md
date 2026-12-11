@@ -67,6 +67,9 @@ kinds.
 - With a number (`--enzyme 5000`), the genome is cut into chunks of that
   many base pairs, at least 50. For libraries that no restriction enzyme made,
   `hicstuff pipeline --enzyme mnase` (or `dnase`) cuts it into 100 bp chunks.
+  The contacts of an MNase library (Micro-C) are those of nucleosomes, whose
+  dyads are a fixed distance from the 5' ends of their reads: see
+  [Micro-C libraries](guides/micro-c.md).
 - Without `--enzyme`, `hicstuff pipeline` infers the enzymes from the first
   reads, as [`hicstuff enzyme`](cli.md#enzyme) does, and digests the genome
   with them. When no enzyme stands out, or the run starts from BAM or pairs

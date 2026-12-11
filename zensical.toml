@@ -30,6 +30,7 @@ nav = [
     { "Filtering 3C events" = "guides/filter.md" },
     { "The distance law" = "guides/distance-law.md" },
     { "Working with matrices" = "guides/matrices.md" },
+    { "Micro-C libraries" = "guides/micro-c.md" },
     { "Using the Python API" = "guides/python.md" }
   ]},
   { "Reference" = [

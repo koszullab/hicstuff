@@ -51,7 +51,7 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 |---|---|---|
 | `-g, --genome` | *required* | The reference: a FASTA file, or for bowtie2 and bwa the prefix of its index, with or without the FASTA. |
 | `-S, --start-stage` | `fastq` | What the inputs are: `fastq`, `bam`, `pairs` (7 columns, uncompressed) or `pairs_idx` (9 columns, with fragments, plain or compressed: read, and sorted into the run's own file, never written). |
-| `-e, --enzyme` | inferred | Comma-separated names of restriction enzymes (`DpnII,HinfI`); `mnase` or `dnase`, for 100 bp fragments; or a chunk size in bp. If not provided, the enzymes are inferred from the first million read pairs, as [`enzyme`](#enzyme) infers them: the log's header has an empty `enzyme`, the lines after it say what the reads tell, and the run's report holds the whole inference. Chunks of 5000 bp when no enzyme stands out, with a warning, or when the run starts from BAM or pairs files. |
+| `-e, --enzyme` | inferred | Comma-separated names of restriction enzymes (`DpnII,HinfI`); `mnase` or `dnase`, in any case, for 100 bp fragments, the log's header naming the nuclease in lower case; or a chunk size in bp. If not provided, the enzymes are inferred from the first million read pairs, as [`enzyme`](#enzyme) infers them: the log's header has an empty `enzyme`, the lines after it say what the reads tell, and the run's report holds the whole inference. Chunks of 5000 bp when no enzyme stands out, with a warning, or when the run starts from BAM or pairs files. |
 | `-a, --aligner` | `bowtie2` | `bowtie2`, `bwa` or `minimap2`, for the mapping modes other than `5spm`, which aligns with `bwa`. |
 | `--aligner-backend` | `auto` | How bwa runs: `binary` (the bwa program), `python` (in-process, through pybwa) or `auto` (the program if it is on `PATH`, pybwa otherwise, and pybwa first in mode `5spm`). Default: `$HICSTUFF_ALIGNER_BACKEND`, else `auto`. |
 | `-m, --mapping` | `normal` | Mapping mode: `5spm`, the recommended one, `normal`, `iterative` or `cutsite`. See [Mapping modes](guides/alignment.md#mapping-modes). |
@@ -75,6 +75,7 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 | `-P, --prefix` | none | Name of the output files: `sample.cool`, `sample.frags.tsv`, … |
 | `-T, --tmpdir` | `<outdir>/tmp` | Directory of the temporary files. |
 | `-n, --no-cleanup` | off | Keep the temporary files. |
+| `--nucleosome-shift` | `auto` | Move each mate of an MNase library (Micro-C) towards the dyad of its nucleosome, by strand, as the cool map is built: `auto`, `none`, or a number of bp from 0 to 200 (`0` is `none`). `auto` estimates it from the final pairs of a run with `-e mnase` and `-m 5spm`, logs it and stores it in the map's metadata, and shifts nothing in other runs. A number shifts the pairs of any run in mapping mode `5spm`, whose pairs record the 5' end of each mate, and is refused in the other modes. The pairs files keep the positions as aligned; graal, bg2 and metacool maps are not shifted. See [Micro-C libraries](guides/micro-c.md). |
 | `-p, --plot` | off | Save a plot of each step that has one, in `<outdir>/plots/`. |
 | `-t, --threads` | `1` | Threads, and processes for balancing. |
 | `-F, --force` | off | Replace the outputs and temporary files that exist. |
@@ -99,6 +100,9 @@ hicstuff pipeline -S bam -m 5spm -e DpnII -g genome.fa -o out/ R1.bam R2.bam
 
 # The lanes of a library, read as one library
 hicstuff pipeline -m 5spm -e DpnII -g genome.fa -o out/ lib1_*_R1.fq.gz lib1_*_R2.fq.gz
+
+# A Micro-C library, binned at 100 bp and up, its contacts moved to the dyads
+hicstuff pipeline -m 5spm -e mnase -b 100 -t 8 -D -g genome.fa -o out/ R1.fq.gz R2.fq.gz
 ```
 
 ## Processing

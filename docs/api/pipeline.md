@@ -7,11 +7,19 @@ Each step is a function of its own: `align_reads`, `bam2pairs`,
 `cool2mcool`, `balance`, `pairs2matrix`. `parse_binning`, `read_bins` and
 `matrix_bins` read the bins of `--binning`: a bin size, or a BED file of bins.
 
+`hicstuff.mnase` holds the nucleosome shift of MNase libraries (Micro-C):
+`parse_shift` reads `--nucleosome-shift`, `estimate_shift` measures it on a
+pairs file of 5' ends, and `shift_records` moves the mates of a chunk of pairs,
+as the pipeline does when it builds a cool matrix (see
+[Micro-C libraries](../guides/micro-c.md)).
+
 `hicstuff.stats` reads the statistics of a run from its log, as
 `hicstuff stats` does, and `hicstuff.log` holds the logger every module writes
 to.
 
 ::: hicstuff.pipeline
+
+::: hicstuff.mnase
 
 ::: hicstuff.stats
 
