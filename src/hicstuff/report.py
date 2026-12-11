@@ -16,6 +16,11 @@ its restriction fragments; and its distance law. chromokit's report kit
 (``hicstuff._report``) writes it. ``hicstuff pipeline`` writes it at its end,
 and ``hicstuff report`` writes it again from the run's directory.
 
+An MNase run (Micro-C, ``-e mnase``) adds the section ``mnase`` and the
+tables ``mnase_*``: its nucleosomes, as its pairs of 5' ends (mapping mode
+5spm) show them, read in the pass that counts its cis and trans pairs
+(``hicstuff.mnase.PairsQC``); and the nucleosome shift its log gives.
+
 A run given no enzyme infers them from its first reads (``hicstuff.enzyme``),
 and writes no file of its own for it: its report holds the inference, in the
 section ``enzyme`` and the tables ``enzyme_*``, those of ``hicstuff enzyme``.
@@ -40,6 +45,7 @@ import pandas as pd
 
 import hicstuff.distance_law as hcdl
 import hicstuff.enzyme as hce
+import hicstuff.mnase as hmn
 import hicstuff.stats as hcs
 from hicstuff import __version__
 from hicstuff.log import logger
@@ -128,6 +134,10 @@ _RUN_ENZYME = (
     re.compile(r"[Tt]he genome is cut into chunks of (\d+) bp"),
 )
 
+#: The nucleosome shift of a run's cool matrix, as its log gives it
+#: (hicstuff.pipeline), and where it comes from: given, or estimated.
+_NUCLEOSOME_SHIFT = re.compile(r"Nucleosome shift: (\d+) bp \((.+)\)")
+
 #: The final pairs a run may leave, after the removal of PCR duplicates, after
 #: filtering, or else as aligned.
 _PAIRS_FILES = ("valid_idx_pcrfree.pairs.gz", "valid_idx_filtered.pairs.gz", "valid_idx.pairs.gz")
@@ -164,6 +174,13 @@ _LOG = {"type": "log", "dtick": 1, "exponentformat": "power"}
 #: The curves of a distance law that the page draws one by one, besides their
 #: average; above, it draws the average alone.
 _MAX_CURVES = 24
+#: The orientations of the pairs of an MNase run, as the page names them.
+_ORIENTATION_LABELS = {
+    "plus_plus": "++",
+    "minus_minus": "--",
+    "plus_minus": "+- (inwards)",
+    "minus_plus": "-+ (outwards)",
+}
 
 
 @dataclass(frozen=True)
@@ -466,9 +483,14 @@ def pairs_section(log):
     }
 
 
-def cis_trans(pairs_file, chunksize=1_000_000):
+def cis_trans(pairs_file, chunksize=1_000_000, qc=None):
     """The pairs of a pairs file whose mates are on one contig (cis), and on
-    two (trans), read chunk by chunk."""
+    two (trans), read chunk by chunk; given a hicstuff.mnase.PairsQC, which
+    counts them too, read into it in the same pass."""
+    if qc is not None:
+        for chunk in hmn.pairs_chunks(pairs_file, chunksize=chunksize):
+            qc.add(chunk)
+        return qc.cis, qc.trans
     opener = gzip.open if pairs_file.endswith(".gz") else open
     header = 0
     with opener(pairs_file, "rt") as handle:
@@ -497,17 +519,121 @@ def cis_trans(pairs_file, chunksize=1_000_000):
     return cis, trans
 
 
-def contacts_section(pairs_file):
-    """The final pairs, on one contig (cis) and on two (trans)."""
+def contacts_section(pairs_file, qc=None):
+    """The final pairs, on one contig (cis) and on two (trans); read into qc
+    as well, a hicstuff.mnase.PairsQC, if given."""
     if pairs_file is None:
         return {"pairs": None, "cis": None, "trans": None, "trans_ratio": None}
-    cis, trans = cis_trans(pairs_file)
+    cis, trans = cis_trans(pairs_file, qc=qc)
     return {
         "pairs": cis + trans,
         "cis": cis,
         "trans": trans,
         "trans_ratio": _ratio(trans, cis + trans),
     }
+
+
+def _contig_lengths(contigs):
+    """The length of each contig of the run's contigs file; None without
+    one."""
+    if contigs is None:
+        return None
+    table = pd.read_csv(contigs, sep="\t", usecols=["contig", "length"], dtype={"contig": str})
+    return dict(zip(table["contig"], table["length"], strict=True))
+
+
+def _run_shift(lines, matrix):
+    """The nucleosome shift of the run's cool matrix, in bp, and where it
+    comes from, auto or user: from the run's log, or else the metadata of its
+    cool matrix; None and None for a run without one."""
+    for line in lines:
+        match = _NUCLEOSOME_SHIFT.search(line)
+        if match is not None:
+            return int(match[1]), "user" if match[2].startswith("given") else "auto"
+    if matrix is not None and _matrix_format(matrix) in ("cool", "mcool"):
+        import cooler
+
+        uri = matrix
+        if _matrix_format(matrix) == "mcool":
+            uri = f"{matrix}::{cooler.fileops.list_coolers(matrix)[0]}"
+        metadata = cooler.Cooler(uri).info.get("metadata") or {}
+        if "nucleosome_shift_bp" in metadata:
+            return int(metadata["nucleosome_shift_bp"]), metadata.get("nucleosome_shift_source")
+    return None, None
+
+
+def mnase_section(lines, run_section, matrix, qc=None, lengths=None):
+    """The nucleosomes of an MNase run: the section mnase of its report, and
+    its tables.
+
+    Parameters
+    ----------
+    lines : list of str
+        The run's log.
+    run_section : dict
+        The section run of its report, whose aligner tells whether its pairs
+        are 5' ends (mapping mode 5spm, bwa mem -5SPM).
+    matrix : str or None
+        Its matrix, whose metadata hold its nucleosome shift when its log
+        does not.
+    qc : hicstuff.mnase.PairsQC or None
+        Its final pairs, read; None for pairs that are not 5' ends, whose
+        nucleosomes the report does not measure.
+    lengths : dict
+        The length of each contig, for the strand cross-correlation.
+
+    Returns
+    -------
+    tuple
+        The section, and the tables mnase_cross_correlation and
+        mnase_orientation_ps (none without qc).
+    """
+    shift, source = _run_shift(lines, matrix)
+    section = {
+        "five_prime": "-5SPM" in (run_section.get("aligner") or ""),
+        "nucleosome_shift_bp": shift,
+        "nucleosome_shift_source": source,
+        "correlation_pairs": None,
+        "nucleosome_fragment_length_bp": None,
+        "curves_shift_bp": None,
+        "nucleosome_repeat_length_bp": None,
+        "orientation_convergence_bp": None,
+        "inward_excess_pct": None,
+    }
+    if qc is None:
+        return section, {}
+    lags = np.arange(hmn.REPORT_LAGS[0], hmn.REPORT_LAGS[1] + 1)
+    correlation = qc.ends.cross_correlation(lags, lengths)
+    peak = hmn.peak_lag(lags, correlation)
+    # The curves are shifted as the matrix is, or by the shift its peak tells
+    curves_shift = shift if shift is not None else hmn.shift_from_peak(peak)
+    raw = hmn.shifted_counts(qc.counts, 0)
+    shifted = hmn.shifted_counts(qc.counts, curves_shift)
+    converged = hmn.convergence(shifted)
+    section.update(
+        correlation_pairs=qc.ends.pairs,
+        nucleosome_fragment_length_bp=peak,
+        curves_shift_bp=curves_shift,
+        nucleosome_repeat_length_bp=hmn.repeat_length(qc.counts),
+        orientation_convergence_bp=converged,
+        inward_excess_pct=(
+            hmn.inward_excess(shifted, converged, qc.cis) if converged is not None else None
+        ),
+    )
+    starts = np.arange(0, hmn.REPORT_DISTANCE, hmn.REPORT_BIN)
+    orientations = {"distance_bp": starts}
+    for suffix, counts in (("", raw), ("_shifted", shifted)):
+        for orientation, name in hmn.ORIENTATIONS.items():
+            orientations[name + suffix] = np.add.reduceat(
+                counts[orientation][: hmn.REPORT_DISTANCE], starts
+            )
+    tables = {
+        "mnase_cross_correlation": pd.DataFrame(
+            {"lag_bp": lags, "correlation": [float(f"{value:.6g}") for value in correlation]}
+        ),
+        "mnase_orientation_ps": pd.DataFrame(orientations),
+    }
+    return section, tables
 
 
 def _matrix_format(path):
@@ -748,6 +874,18 @@ def collect(run, *, sample=None, duration_s=None, report_dir=None, enzyme=None):
 
     fragments, lengths = fragments_section(run.fragments, run.contigs, run_section["enzyme"])
     ps_table, curves = distance_law_table(run.distance_law)
+    # An MNase run: its nucleosomes, measured on pairs of 5' ends alone, as
+    # its final pairs are read for the contacts
+    is_mnase = str(run_section["enzyme"] or "").lower() == "mnase"
+    qc = None
+    if is_mnase and run.pairs is not None and "-5SPM" in (run_section["aligner"] or ""):
+        qc = hmn.PairsQC()
+    contacts = contacts_section(run.pairs, qc=qc)
+    mnase, mnase_tables = None, {}
+    if is_mnase:
+        mnase, mnase_tables = mnase_section(
+            lines, run_section, run.matrix, qc, _contig_lengths(run.contigs)
+        )
     if enzyme is None:
         enzyme = _inferred(run, run_section["started"], sample, report_dir)
     sections = {
@@ -756,7 +894,8 @@ def collect(run, *, sample=None, duration_s=None, report_dir=None, enzyme=None):
         "commands": {"pipeline": cmd},
         **({"enzyme": enzyme.section} if enzyme is not None else {}),
         "pairs": pairs_section(run.log),
-        "contacts": contacts_section(run.pairs),
+        "contacts": contacts,
+        **({"mnase": mnase} if mnase is not None else {}),
         "matrix": matrix_section(run.matrix),
         "fragments": fragments,
         "distance_law": {"curves": len(curves)},
@@ -769,7 +908,7 @@ def collect(run, *, sample=None, duration_s=None, report_dir=None, enzyme=None):
             "distance_law": name(run.distance_law),
         },
     }
-    tables = {"distance_law": ps_table}
+    tables = {"distance_law": ps_table, **mnase_tables}
     if enzyme is not None:
         tables.update(enzyme.tables)
     report = Report(sections=sections, tables=tables)
@@ -823,12 +962,85 @@ def _length_steps(lengths):
     return edges.tolist(), [*counts.tolist(), int(counts[-1])]
 
 
+def mnase_figures(section, tables):
+    """The plots of the nucleosomes of an MNase run (mnase_section): the
+    strand cross-correlation of its 5' ends (plot-mnase-correlation), F
+    marked, and its pairs by orientation and distance
+    (plot-mnase-orientations), shifted as the matrix is, and as aligned
+    (hidden until shown); none without its tables."""
+    if "mnase_cross_correlation" not in tables:
+        return {}
+    correlation = tables["mnase_cross_correlation"]
+    peak = section["nucleosome_fragment_length_bp"]
+    marks = []
+    if peak is not None:
+        marks.append(
+            {
+                "type": "line",
+                "xref": "x",
+                "yref": "paper",
+                "x0": peak,
+                "x1": peak,
+                "y0": 0,
+                "y1": 1,
+                "line": {"dash": "dot", "width": 1},
+            }
+        )
+    plots = {
+        "plot-mnase-correlation": {
+            "data": [
+                {
+                    "type": "scatter",
+                    "mode": "lines",
+                    "x": correlation["lag_bp"].tolist(),
+                    "y": correlation["correlation"].tolist(),
+                    "hovertemplate": "%{x} bp: %{y:.4f}<extra></extra>",
+                }
+            ],
+            "layout": _layout(
+                320,
+                shapes=marks,
+                xaxis={"title": {"text": "Lag from a + 5' end to a - 5' end (bp)"}},
+                yaxis={"title": {"text": "Strand cross-correlation"}},
+            ),
+        }
+    }
+    orientations = tables["mnase_orientation_ps"]
+    shift = section["curves_shift_bp"]
+    data = []
+    for suffix, label, extra in (
+        ("_shifted", f"shifted by {shift} bp", {}),
+        ("", "as aligned", {"visible": "legendonly", "line": {"dash": "dot"}}),
+    ):
+        for name, orientation in _ORIENTATION_LABELS.items():
+            data.append(
+                {
+                    "type": "scatter",
+                    "mode": "lines",
+                    "name": f"{orientation}, {label}",
+                    "x": orientations["distance_bp"].tolist(),
+                    "y": orientations[name + suffix].tolist(),
+                    "hovertemplate": f"{orientation}, {label}: %{{y:,}} pairs from %{{x:,}} bp<extra></extra>",
+                    **extra,
+                }
+            )
+    plots["plot-mnase-orientations"] = {
+        "data": data,
+        "layout": _layout(
+            380,
+            xaxis={"title": {"text": "Distance (bp)"}},
+            yaxis={"title": {"text": f"Cis pairs per {hmn.REPORT_BIN} bp"}, "rangemode": "tozero"},
+        ),
+    }
+    return plots
+
+
 def figures(report, lengths, curves):
     """The plots of the page, as Plotly figures (data and layout), by the id of
     their place: where the mapped pairs went (plot-pairs), the fragments'
-    lengths (plot-fragments) and the distance law (plot-ps), each left out
-    when the run gives nothing to draw. A colour left out follows the page's
-    palette."""
+    lengths (plot-fragments), the distance law (plot-ps) and, for an MNase
+    run, its nucleosomes (mnase_figures), each left out when the run gives
+    nothing to draw. A colour left out follows the page's palette."""
     pairs = report.sections["pairs"]
     plots = {}
     mapped = pairs["mapped_pairs"]
@@ -916,6 +1128,8 @@ def figures(report, lengths, curves):
                 yaxis={"title": {"text": "Contact probability"}, **_LOG},
             ),
         }
+    if "mnase" in report.sections:
+        plots.update(mnase_figures(report.sections["mnase"], report.tables))
     return plots
 
 

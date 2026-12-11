@@ -33,7 +33,7 @@ INFO :: Genome digested into 564 fragments with a median length of 87.5
   contig is cut every N bp from its start, and its last fragment is shorter.
 
 `hicstuff pipeline` takes the same values, and two more: `mnase` and `dnase`,
-which cut 100 bp fragments.
+in any case, which cut 100 bp fragments (see [Micro-C libraries](micro-c.md)).
 
 ## Options
 
