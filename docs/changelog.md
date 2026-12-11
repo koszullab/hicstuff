@@ -24,6 +24,7 @@ follow [semantic versioning](https://semver.org).
   shift writes its cool map as before, with `cooler cload pairs`. In the API,
   `full_pipeline(nucleosome_shift="auto")`, and the module `hicstuff.mnase`.
   See [Micro-C libraries](guides/micro-c.md).
+  ([#154](https://github.com/koszullab/hicstuff/pull/154))
 - The report of an MNase run (`-e mnase`) measures its nucleosomes on the 5'
   ends of its final pairs (`-m 5spm`), in the pass that counts its cis and
   trans pairs: the section `mnase` of `report.txt` (the fragment length F at
@@ -34,6 +35,7 @@ follow [semantic versioning](https://semver.org).
   `mnase_orientation_ps` (the pairs of each orientation from 0 to 2 kb, as
   aligned and shifted), and the section Nucleosomes of its page. The report of
   an MNase run in another mapping mode says to map with `-m 5spm`.
+  ([#154](https://github.com/koszullab/hicstuff/pull/154))
 
 ### Changed
 
@@ -42,6 +44,11 @@ follow [semantic versioning](https://semver.org).
   `enzyme` of the run's report; the line that says it cuts the genome into
   chunks of 100 bp is in the log file, after the header. `full_pipeline` takes
   `mnase` and `dnase` as the command does, rather than only `enzyme=100`.
+  ([#154](https://github.com/koszullab/hicstuff/pull/154))
+- `hicstuff pipeline -e mnase -m 5spm` writes its cool map shifted, by the
+  shift it estimates (`--nucleosome-shift auto`, the default, see Added);
+  `--nucleosome-shift none` writes it as before.
+  ([#154](https://github.com/koszullab/hicstuff/pull/154))
 
 ## [4.2.0] - 2026-12-11
 
