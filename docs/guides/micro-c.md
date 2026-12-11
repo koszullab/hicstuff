@@ -87,6 +87,28 @@ of a pair of nucleosomes in the pixel of their dyads, rather than spread over
 pixels up to 2h apart by the orientation of the pair: the 5' ends of a `+-`
 pair are 2h further apart than its dyads, those of a `-+` pair 2h closer.
 
+## The report
+
+The report of an MNase run measures its nucleosomes, on the 5' ends of its
+final pairs (`-m 5spm`), as it counts its cis and trans pairs: the section
+`mnase` of `report.txt`, and the section Nucleosomes of its page (see
+[File formats](../formats.md#reporttxt)). The report of a run in another
+mapping mode says to map with `-m 5spm`.
+
+- **The strand cross-correlation**, and F, where it peaks: the length of DNA a
+  nucleosome protects, less one. `nucleosome_shift_bp` is the shift of the
+  run's matrix, as its log gives it.
+- **The pairs by orientation**, from 0 to 2 kb, at 10 bp, as aligned and once
+  each mate is moved towards its dyad, by the run's shift, or half of F for
+  a matrix not shifted. `++` and `--` pairs keep their distance, from one
+  dyad to the other, and their period is the **nucleosome repeat length**.
+- **Where the four orientations agree**: apart, a pair of nucleosomes ligated
+  in any orientation is as likely; closer, the `+-` pairs are in excess,
+  those that both ends of an unligated span of two or three nucleosomes
+  leave, which MNase left whole and size selection kept. Their **inward
+  excess** is the share of the cis pairs they are, beyond the other
+  orientations.
+
 ## What is not shifted
 
 - The pairs files keep the positions as aligned: their 5' ends.

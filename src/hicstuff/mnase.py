@@ -16,6 +16,12 @@ the forward strand (``+``), upstream of one on the reverse strand (``-``).
 - :func:`shift_records` moves the mates of a chunk of pairs by h towards their
   dyads, by strand, as the pipeline does when it builds a cool matrix. The
   pairs files keep the positions as aligned.
+- :class:`PairsQC` gathers what the report of an MNase run shows, in one pass
+  over its final pairs: the strand cross-correlation, and the distance law of
+  each orientation of the pairs (``++``, ``--``, ``+-``, ``-+``), from which
+  :func:`repeat_length`, :func:`convergence` and :func:`inward_excess` read
+  the nucleosome repeat length and the excess of inward pairs, which
+  unligated fragments of several nucleosomes leave.
 """
 
 import csv
@@ -45,10 +51,27 @@ DEFAULT_SHIFT = 73
 SEARCH_LAGS = (80, 220)
 #: The F, in bp, that a shift is estimated from; outside, DEFAULT_SHIFT.
 VALID_PEAK = (100, 200)
+#: The lags of the cross-correlation that the report holds, in bp.
+REPORT_LAGS = (0, 400)
 #: The read pairs the cross-correlation is measured on, at most: twice as many
 #: 5' ends. A library of more is sampled by a hash of the names of the reads,
 #: the same pairs whatever the order of the file.
 MAX_PAIRS = 5_000_000
+
+#: The orientations of the pairs, as the pairs files write them (the mate
+#: first in the genome first), and the names of their columns in the report.
+ORIENTATIONS = {"++": "plus_plus", "--": "minus_minus", "+-": "plus_minus", "-+": "minus_plus"}
+#: The distances, in bp, that the distance law of each orientation is counted
+#: to, at 1 bp.
+MAX_DISTANCE = 20_000
+#: Where the distance law of each orientation stops in the report, in bp, and
+#: the size of its bins.
+REPORT_DISTANCE = 2_000
+REPORT_BIN = 10
+#: How far the four orientations may stray from their mean, and still agree.
+AGREEMENT = 0.10
+#: The nucleosome repeat lengths searched, in bp.
+REPEAT_LENGTHS = (140, 220)
 
 #: The columns of a pairs file that this module reads.
 _COLUMNS = ["readID", "chr1", "pos1", "chr2", "pos2", "strand1", "strand2"]
@@ -478,3 +501,144 @@ def estimate_shift(pairs_file, lengths=None, max_pairs=MAX_PAIRS):
     lags = np.arange(SEARCH_LAGS[0] - 2, SEARCH_LAGS[1] + 3)
     peak = peak_lag(lags, ends.cross_correlation(lags, lengths))
     return ShiftEstimate(shift=shift_from_peak(peak), peak=peak, pairs=ends.pairs)
+
+
+# ---------------------------------------------------------------------------
+# The report: the nucleosomes of an MNase run
+# ---------------------------------------------------------------------------
+
+#: The distances counted at 1 bp: to MAX_DISTANCE, and as far again as a
+#: shift of MAX_SHIFT moves a ``+-`` pair.
+_COUNTED = MAX_DISTANCE + 2 * MAX_SHIFT + 1
+
+
+class PairsQC:
+    """What the report of an MNase run shows of its pairs, in one pass over
+    them: their cis and trans pairs, the 5' ends of a sample of the cis pairs
+    (FivePrimeEnds), and the number of cis pairs of each orientation at each
+    distance, at 1 bp, as the pairs record them.
+
+    The orientation of a pair is the strands of its mates, the first in the
+    genome first: ``+-`` points inwards, ``-+`` outwards.
+    """
+
+    def __init__(self, max_pairs=MAX_PAIRS):
+        self.ends = FivePrimeEnds(max_pairs)
+        self.cis = 0
+        self.trans = 0
+        self.counts = {
+            orientation: np.zeros(_COUNTED, dtype=np.int64) for orientation in ORIENTATIONS
+        }
+
+    def add(self, chunk):
+        """Add a chunk of pairs (see pairs_chunks)."""
+        same = chunk.chr1.to_numpy() == chunk.chr2.to_numpy()
+        cis = int(same.sum())
+        self.cis += cis
+        self.trans += len(chunk) - cis
+        self.ends.add(chunk)
+        pos1 = chunk.pos1.to_numpy(dtype=np.int64)[same]
+        pos2 = chunk.pos2.to_numpy(dtype=np.int64)[same]
+        strand1 = chunk.strand1.to_numpy()[same]
+        strand2 = chunk.strand2.to_numpy()[same]
+        swapped = pos1 > pos2
+        first = np.where(swapped, strand2, strand1)
+        second = np.where(swapped, strand1, strand2)
+        distance = np.abs(pos2 - pos1)
+        counted = distance < _COUNTED
+        for orientation, counts in self.counts.items():
+            on = counted & (first == orientation[0]) & (second == orientation[1])
+            counts += np.bincount(distance[on], minlength=_COUNTED)
+
+
+def shifted_counts(counts, shift):
+    """The cis pairs of each orientation at each distance, to MAX_DISTANCE,
+    once their mates are moved by shift bp towards their dyads (see
+    shift_records), from those of PairsQC.counts.
+
+    ``++`` and ``--`` pairs keep their distance; ``+-`` pairs are 2 shift
+    closer, and ``-+`` pairs 2 shift further apart. The ``+-`` pairs closer
+    than 2 shift cross, and are ``-+`` pairs at 2 shift less their distance.
+    """
+    size = MAX_DISTANCE + 1
+    twice = 2 * shift
+    plus_minus, minus_plus = counts["+-"], counts["-+"]
+    shifted = {
+        "++": counts["++"][:size].copy(),
+        "--": counts["--"][:size].copy(),
+        "+-": plus_minus[twice : twice + size].copy(),
+    }
+    outwards = np.zeros(size, dtype=np.int64)
+    outwards[twice:] += minus_plus[: size - twice]
+    if twice:
+        outwards[1 : twice + 1] += plus_minus[twice - 1 :: -1]
+    shifted["-+"] = outwards
+    return shifted
+
+
+def repeat_length(counts, lengths=REPEAT_LENGTHS, span=(100, 1500), window=301, min_power=10):
+    """The nucleosome repeat length of a library: the period, within lengths,
+    of the ``++`` and ``--`` pairs at distances within span, whose 5' ends are
+    as far apart as their dyads, beyond their trend (a moving average over
+    window bp).
+
+    The power of each period is that of the counts less their trend, over
+    the counts the trend expects: about 1 for counts without a period. None
+    when no period reaches min_power, or the pairs are too few.
+    """
+    same = (counts["++"] + counts["--"]).astype(np.float64)
+    distances = np.arange(len(same))
+    kernel = np.ones(window)
+    trend = np.convolve(same, kernel, mode="same") / np.convolve(
+        np.ones(len(same)), kernel, mode="same"
+    )
+    within = (distances >= span[0]) & (distances <= span[1])
+    expected = trend[within].sum()
+    if expected < 100:
+        return None
+    periods = np.arange(lengths[0], lengths[1] + 1)
+    waves = np.exp(-2j * np.pi * np.outer(1 / periods, distances[within]))
+    power = np.abs(waves @ (same[within] - trend[within])) ** 2 / expected
+    best = int(np.argmax(power))
+    return int(periods[best]) if power[best] >= min_power else None
+
+
+def convergence(shifted, agreement=AGREEMENT, start=10, per_decade=10, min_mean=20):
+    """The distance from which the four orientations of the pairs agree: in
+    every bin from there to MAX_DISTANCE, on a logarithmic scale, each is
+    within agreement of their mean, or of 3 standard deviations of a count
+    of that mean. Bins of fewer than min_mean pairs on average tell nothing.
+
+    Returns
+    -------
+    int or None
+        The distance in bp; None when the farthest bin with pairs disagrees,
+        or no bin has pairs enough.
+    """
+    stop = len(shifted["++"])
+    edges = np.unique(
+        np.geomspace(start, stop, int(per_decade * math.log10(stop / start)) + 1).astype(int)
+    )
+    sums = np.array(
+        [np.add.reduceat(shifted[o], edges[:-1]) for o in ORIENTATIONS], dtype=np.float64
+    )
+    mean = sums.mean(axis=0)
+    told = mean >= min_mean
+    if not told.any():
+        return None
+    tolerance = np.maximum(agreement, 3 / np.sqrt(np.maximum(mean, 1)))
+    agree = np.all(np.abs(sums - mean) <= tolerance * mean, axis=0) | ~told
+    if not agree[np.flatnonzero(told)[-1]]:
+        return None
+    disagree = np.flatnonzero(~agree)
+    return int(edges[disagree[-1] + 1]) if len(disagree) else int(edges[0])
+
+
+def inward_excess(shifted, below, cis):
+    """The ``+-`` pairs closer than below bp beyond the mean of the other
+    three orientations, as a percentage of the cis pairs: those that
+    unligated spans of nucleosomes leave."""
+    if not cis:
+        return None
+    others = sum(shifted[o][:below].sum() for o in ("++", "--", "-+")) / 3
+    return 100 * (shifted["+-"][:below].sum() - others) / cis

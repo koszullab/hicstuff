@@ -24,6 +24,16 @@ follow [semantic versioning](https://semver.org).
   shift writes its cool map as before, with `cooler cload pairs`. In the API,
   `full_pipeline(nucleosome_shift="auto")`, and the module `hicstuff.mnase`.
   See [Micro-C libraries](guides/micro-c.md).
+- The report of an MNase run (`-e mnase`) measures its nucleosomes on the 5'
+  ends of its final pairs (`-m 5spm`), in the pass that counts its cis and
+  trans pairs: the section `mnase` of `report.txt` (the fragment length F at
+  which the strand cross-correlation peaks, the shift of the matrix, the
+  nucleosome repeat length, the distance from which the four orientations of
+  the pairs agree, and the excess of inward pairs that unligated spans of
+  nucleosomes leave), the tables `mnase_cross_correlation` and
+  `mnase_orientation_ps` (the pairs of each orientation from 0 to 2 kb, as
+  aligned and shifted), and the section Nucleosomes of its page. The report of
+  an MNase run in another mapping mode says to map with `-m 5spm`.
 
 ### Changed
 

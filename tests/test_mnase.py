@@ -600,3 +600,165 @@ def test_pipeline_command_shifts_the_cool(microc_lib, truth_pairs, tmp_path):
     assert json.dumps(info["metadata"]) == json.dumps(
         {"nucleosome_shift_bp": 42, "nucleosome_shift_source": "user"}
     )
+
+
+# ---------------------------------------------------------------------------
+# The report
+# ---------------------------------------------------------------------------
+
+
+def _random_pairs(rng, n, length=100_000):
+    """Pairs of 5' ends on one chromosome, of every orientation and of
+    distances from 0 to 3 kb, ordered as hicstuff orders their mates."""
+    pos1 = rng.integers(1000, length - 4000, n)
+    pos2 = pos1 + rng.integers(0, 3000, n)
+    return pd.DataFrame(
+        {
+            "readID": [f"r{i}" for i in range(n)],
+            "chr1": "chr1",
+            "pos1": pos1,
+            "chr2": "chr1",
+            "pos2": pos2,
+            "strand1": rng.choice(["+", "-"], n),
+            "strand2": rng.choice(["+", "-"], n),
+        }
+    )
+
+
+@pytest.mark.parametrize("shift", [0, 1, 73, 200])
+def test_shifted_counts_are_those_of_the_shifted_pairs(shift):
+    """The distance law of each orientation once the mates are shifted,
+    derived from that of the pairs as aligned, is that of the pairs
+    shifted: +- pairs closer than twice the shift cross into -+ pairs."""
+    rng = np.random.default_rng(11)
+    pairs = _random_pairs(rng, 20_000)
+    # Pairs whose mates cross, or meet, once shifted
+    pairs.loc[:200, "pos2"] = pairs.pos1[:201] + rng.integers(0, 2 * shift + 1, 201)
+    pairs.loc[:200, ["strand1", "strand2"]] = ["+", "-"]
+    raw = hmn.PairsQC()
+    raw.add(pairs)
+    columns = {"chr1": "chrom1", "chr2": "chrom2"}
+    moved = hmn.shift_records(pairs.rename(columns=columns), shift, {"chr1": 100_000})
+    shifted = hmn.PairsQC()
+    shifted.add(moved.rename(columns={v: k for k, v in columns.items()}))
+    expected = hmn.shifted_counts(shifted.counts, 0)
+    derived = hmn.shifted_counts(raw.counts, shift)
+    for orientation in hmn.ORIENTATIONS:
+        assert np.array_equal(derived[orientation], expected[orientation]), orientation
+    assert (raw.cis, raw.trans) == (20_000, 0)
+
+
+def test_qc_measures_tell_nothing_without_pairs():
+    empty = {o: np.zeros(hmn.MAX_DISTANCE + 1, dtype=np.int64) for o in hmn.ORIENTATIONS}
+    assert hmn.repeat_length(empty) is None
+    assert hmn.convergence(empty) is None
+    assert hmn.inward_excess(empty, 100, 0) is None
+    # Flat counts: no period, and orientations that agree everywhere
+    flat = {o: np.full(hmn.MAX_DISTANCE + 1, 50, dtype=np.int64) for o in hmn.ORIENTATIONS}
+    assert hmn.repeat_length(flat) is None
+    assert hmn.convergence(flat) == 10
+    # The farthest bin disagrees: they never agree
+    far = dict(flat, **{"+-": flat["+-"] * 2})
+    assert hmn.convergence(far) is None
+
+
+@pytest.fixture(scope="session")
+def aligned_report(aligned_run):
+    return hrep.read_report(aligned_run.path("report.txt"))
+
+
+def test_report_of_an_mnase_run(aligned_report, aligned_run, microc_lib):
+    """The report of an MNase run of 5' ends measures its nucleosomes: F,
+    the shift of its matrix, its repeat length, and the excess of inward
+    pairs that its unligated spans leave (a tenth of its pairs)."""
+    sections, tables = aligned_report
+    mnase = sections["mnase"]
+    truth = microc_lib.truth
+    cis = int((truth.chr1 == truth.chr2).sum())
+    unligated = 100 * (truth.kind == "unligated").sum() / cis
+    assert mnase["five_prime"] == "true"
+    assert (mnase["nucleosome_shift_bp"], mnase["nucleosome_shift_source"]) == ("73", "auto")
+    assert mnase["nucleosome_fragment_length_bp"] == "146"
+    assert mnase["curves_shift_bp"] == "73"
+    assert mnase["correlation_pairs"] == str(cis) == sections["contacts"]["cis"]
+    assert abs(int(mnase["nucleosome_repeat_length_bp"]) - microc_lib.params.nrl) <= 3
+    # The unligated spans reach three nucleosomes, about 330 bp
+    assert 330 < int(mnase["orientation_convergence_bp"]) < 700
+    assert abs(float(mnase["inward_excess_pct"]) - unligated) < 2
+    correlation = tables["mnase_cross_correlation"].astype(float)
+    assert correlation.lag_bp.tolist() == list(range(0, 401))
+    assert correlation.lag_bp[correlation.correlation.idxmax()] == 146
+    orientations = tables["mnase_orientation_ps"].astype(int)
+    assert orientations.distance_bp.tolist() == list(range(0, 2000, 10))
+    # ++ and -- keep their distances; shifted, the +- pairs of the unligated
+    # spans are at one or two repeat lengths
+    for name in ("plus_plus", "minus_minus"):
+        assert orientations[name].equals(orientations[name + "_shifted"])
+    first = orientations[orientations.distance_bp.between(150, 179)].sum()
+    assert first.plus_minus_shifted > 1.3 * first.plus_plus_shifted
+    assert first.plus_minus < 0.1 * first.plus_minus_shifted
+
+
+def test_report_page_of_an_mnase_run(aligned_run):
+    collected = hrep.collect(str(aligned_run.out_dir))
+    assert {"plot-mnase-correlation", "plot-mnase-orientations"} <= collected.figures.keys()
+    page = aligned_run.path("report.html").read_text()
+    assert 'id="nucleosomes"' in page
+    assert "plot-mnase-correlation" in page and "plot-mnase-orientations" in page
+
+
+def test_report_of_an_unshifted_mnase_run(microc_run):
+    """Without a shift, the curves are shifted by half of F."""
+    run = microc_run("none", start_stage="pairs", nucleosome_shift="none", zoomify=False)
+    sections, tables = hrep.read_report(run.path("report.txt"))
+    mnase = sections["mnase"]
+    assert mnase["nucleosome_shift_bp"] is None and mnase["nucleosome_shift_source"] is None
+    assert (mnase["nucleosome_fragment_length_bp"], mnase["curves_shift_bp"]) == ("146", "73")
+    assert "mnase_orientation_ps" in tables
+
+
+def test_report_of_leftmost_pairs(microc_run, indexed_genome):
+    """The pairs of another mapping mode are not measured: the page says to
+    map with -m 5spm."""
+    run = microc_run("iterative", genome=indexed_genome, mapping="iterative", aligner="bwa")
+    sections, tables = hrep.read_report(run.path("report.txt"))
+    assert sections["mnase"]["five_prime"] == "false"
+    assert all(value is None for key, value in sections["mnase"].items() if key != "five_prime")
+    assert not any(name.startswith("mnase") for name in tables)
+    assert "map with <code>-m 5spm</code>" in run.path("report.html").read_text()
+
+
+def test_report_of_other_runs_has_no_mnase_section(microc_run):
+    run = microc_run("report_dpnii", start_stage="pairs", enzyme="DpnII", mapping="normal")
+    sections, tables = hrep.read_report(run.path("report.txt"))
+    assert "mnase" not in sections
+    assert not any(name.startswith("mnase") for name in tables)
+
+
+def test_report_reads_the_shift_of_the_cool_matrix(aligned_run):
+    """The shift is the log's, or else that of the metadata of the cool
+    matrix; none without either."""
+    lines = aligned_run.log_text.splitlines()
+    mcool = str(aligned_run.path("mcool"))
+    assert hrep._run_shift(lines, None) == (73, "auto")
+    unlogged = [line for line in lines if "Nucleosome shift" not in line]
+    assert hrep._run_shift(unlogged, mcool) == (73, "auto")
+    assert hrep._run_shift(unlogged, None) == (None, None)
+    assert hrep._run_shift(
+        ["... Nucleosome shift: 42 bp (given by --nucleosome-shift)."], None
+    ) == (
+        42,
+        "user",
+    )
+
+
+def test_report_command_writes_the_same_mnase_section(aligned_run, aligned_report, tmp_path):
+    """hicstuff report reads the run again, and measures the same."""
+    result = CliRunner().invoke(
+        cli, ["report", str(aligned_run.out_dir), "--outdir", str(tmp_path), "--prefix", "again"]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    sections, tables = hrep.read_report(tmp_path / "again.report.txt")
+    assert sections["mnase"] == aligned_report[0]["mnase"]
+    for name in ("mnase_cross_correlation", "mnase_orientation_ps"):
+        assert tables[name].equals(aligned_report[1][name])

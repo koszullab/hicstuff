@@ -344,6 +344,16 @@ mapped_reads_pct    89.38
 | | `cis` | pairs | Of them, those on one contig | |
 | | `trans` | pairs | Those on two contigs | |
 | | `trans_ratio` | ratio | `trans` of `pairs` | Trans |
+| `mnase` | | | For a run given `--enzyme mnase`: the nucleosomes of its final pairs, measured on their 5' ends (mapping mode `5spm`), in the pass that counts them; with the other modes, `five_prime` alone, the others `NA`. See [Micro-C libraries](guides/micro-c.md#the-report) | |
+| | `five_prime` | | `true` when the pairs record the 5' end of each mate: the header's `aligner` is `bwa mem -5SPM` | |
+| | `nucleosome_shift_bp` | bp | The shift of the run's cool matrix, from its log (`Nucleosome shift: …`), or else from its metadata; `NA` for a matrix not shifted | |
+| | `nucleosome_shift_source` | | `auto`, estimated, or `user`, given by `--nucleosome-shift` | |
+| | `correlation_pairs` | pairs | The cis pairs the strand cross-correlation is measured on: all of them, up to 5 million, drawn from a hash of the names of their reads | |
+| | `nucleosome_fragment_length_bp` | bp | F, the lag from 80 to 220 bp at which the strand cross-correlation of the 5' ends peaks: the length of DNA a nucleosome protects, less one | |
+| | `curves_shift_bp` | bp | The shift of the curves `_shifted` of `mnase_orientation_ps`: `nucleosome_shift_bp`, or else half of F (73 bp for an F outside 100 to 200 bp) | |
+| | `nucleosome_repeat_length_bp` | bp | The period, from 140 to 220 bp, of the `++` and `--` pairs from 100 to 1500 bp, beyond their trend: the distance from one dyad to the next; `NA` without one | |
+| | `orientation_convergence_bp` | bp | The distance from which the four orientations of the pairs, shifted, agree to 20 kb: each within 10 % of their mean in every bin of a logarithmic scale, or within 3 standard deviations of a count of that mean; `NA` if they still differ at 20 kb | |
+| | `inward_excess_pct` | % | The `+-` pairs, shifted, closer than `orientation_convergence_bp`, beyond the mean of the other three orientations, of the cis pairs: the pairs of unligated spans of nucleosomes | |
 | `matrix` | `format` | | `cool`, `mcool`, `metacool`, `bg2` or `graal`; `none` with `--matrix none` | |
 | | `bins` | bins | Its bins; an mcool's at its finest resolution | |
 | | `bin_size_bp` | bp | Their size; `NA` for one bin per fragment, or the bins of a BED file | |
@@ -364,6 +374,11 @@ mapped_reads_pct    89.38
 | `distance_law` | `distance_bp` | bp | The distances of the run's distance law, on its logarithmic scale |
 | | `probability` | | The probability of a contact at that distance, averaged over the chromosomes or arms, with 6 significant digits |
 | `enzyme_candidates`, `enzyme_hybrids`, `enzyme_junctions_per_read`, `enzyme_junction_positions` | | | With the section `enzyme`: the tables of [the enzyme report](#the-enzyme-report) |
+| `mnase_cross_correlation` | `lag_bp` | bp | With the section `mnase`, for pairs of 5' ends: the lags from 0 to 400 bp |
+| | `correlation` | | The strand cross-correlation of the 5' ends at that lag: of the counts of the `+` ends at each position with those of the `-` ends that lag further, centred on their means, with 6 significant digits |
+| `mnase_orientation_ps` | `distance_bp` | bp | With the section `mnase`, for pairs of 5' ends: the start of each bin of 10 bp, from 0 to 1990 |
+| | `plus_plus`, `minus_minus`, `plus_minus`, `minus_plus` | pairs | The cis pairs of each orientation (`++`, `--`, `+-`, `-+`, the mate first in the genome first) at a distance in the bin, as aligned |
+| | `plus_plus_shifted`, `minus_minus_shifted`, `plus_minus_shifted`, `minus_plus_shifted` | pairs | The same, once each mate is moved by `curves_shift_bp` towards its dyad: `++` and `--` pairs keep their distance, `+-` pairs come closer, crossing into `-+` pairs below twice the shift |
 
 The run writes no file of its own for the enzymes it inferred: its report
 holds them, and `hicstuff report` takes them again from the run's report, that

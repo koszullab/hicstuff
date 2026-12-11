@@ -2,9 +2,10 @@
     base gives the header, the overview's cards (the MultiQC columns), the
     Run section (report.run, report.commands), the Files section and the
     footer; this page adds the overview's other numbers and a section per
-    subject, and the enzymes a run given none inferred from its reads, as
-    the page of hicstuff enzyme shows them (enzyme_sections.html.j2). Its
-    numbers are those of report.txt (hicstuff.report). -#}
+    subject, the enzymes a run given none inferred from its reads, as
+    the page of hicstuff enzyme shows them (enzyme_sections.html.j2), and
+    the nucleosomes of an MNase run. Its numbers are those of report.txt
+    (hicstuff.report). -#}
 {% extends "_report/base.html.j2" %}
 {% import "_report/macros.html.j2" as kit %}
 {% import "enzyme_sections.html.j2" as enzyme %}
@@ -12,7 +13,7 @@
 {% set c = report.contacts %}
 {% set m = report.matrix %}
 {% set f = report.fragments %}
-{% set nav = ([("enzyme", "Enzyme")] if report.enzyme is defined else []) + [("pairs", "Pairs"), ("contacts", "Contacts"), ("matrix", "Matrix"), ("fragments", "Fragments"), ("distance-law", "Distance law")] %}
+{% set nav = ([("enzyme", "Enzyme")] if report.enzyme is defined else []) + [("pairs", "Pairs"), ("contacts", "Contacts")] + ([("nucleosomes", "Nucleosomes")] if report.mnase is defined else []) + [("matrix", "Matrix"), ("fragments", "Fragments"), ("distance-law", "Distance law")] %}
 {% macro share(value) -%}{% if value is none %}NA{% else %}{{ kit.number(value, 2) }}%{% endif %}{%- endmacro %}
 {#- A share in the pairs' table, of what: empty for a step the run did not take. -#}
 {% macro share_of(value, of) -%}{% if value is not none %}{{ kit.number(value, 2) }}% {{ of }}{% endif %}{%- endmacro %}
@@ -78,6 +79,34 @@
     ("Pairs file", report.files.pairs or "NA"),
   ]) }}
 </section>
+
+{% if report.mnase is defined %}
+{% set n = report.mnase %}
+<section id="nucleosomes" class="cx-report__section">
+  <h2>Nucleosomes</h2>
+  {% if not n.five_prime %}
+  <p class="cx-report__lead">The run digested the chromatin with MNase (Micro-C), but its pairs record the leftmost base of each mate, not its 5' end, which is a fixed distance from the dyad of its nucleosome: map with <code>-m 5spm</code> to measure its nucleosomes, and to centre its contacts on their dyads.</p>
+  {% else %}
+  <p class="cx-report__lead">The run digested the chromatin with MNase (Micro-C): each mate is a nucleosome, read from its outer end, its 5' end h bp from its dyad. Measured on the 5' ends of the final pairs, those on one contig.</p>
+  {{ kit.facts([
+    ("Shift of the matrix", (bp(n.nucleosome_shift_bp) ~ " (" ~ n.nucleosome_shift_source ~ ")") if n.nucleosome_shift_bp is not none else "none"),
+    ("Strand cross-correlation peak (F)", bp(n.nucleosome_fragment_length_bp)),
+    ("Nucleosome repeat length", bp(n.nucleosome_repeat_length_bp)),
+    ("Orientations agree from", bp(n.orientation_convergence_bp)),
+    ("Inward excess", share(n.inward_excess_pct) ~ (" of the cis pairs" if n.inward_excess_pct is not none else "")),
+    ("Pairs correlated", kit.number(n.correlation_pairs)),
+  ]) }}
+  {% if "plot-mnase-correlation" in figures %}
+  {{ kit.plot("plot-mnase-correlation", "Strand cross-correlation of the 5' ends") }}
+  <p class="cx-report__note">The 5' ends of the reads of a nucleosome are F bp apart, on either strand: the length of DNA it protects, less one. The shift that moves them onto its dyad is half of it.</p>
+  {% endif %}
+  {% if "plot-mnase-orientations" in figures %}
+  {{ kit.plot("plot-mnase-orientations", "Cis pairs by orientation, shifted by " ~ n.curves_shift_bp ~ " bp") }}
+  <p class="cx-report__note">Each mate moved towards its dyad{% if n.nucleosome_shift_bp is none %}, by half of F, as the run's matrix is not shifted{% endif %}; the curves as aligned are in the legend. From the distance where they agree on, the four orientations are those of ligations; closer, the inward pairs (+-) in excess are those of unligated spans of two or three nucleosomes. <code>report.txt</code> holds the curves, from 0 to 2 kb.</p>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
 
 <section id="matrix" class="cx-report__section">
   <h2>Matrix</h2>
