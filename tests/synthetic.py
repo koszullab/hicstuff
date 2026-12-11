@@ -546,3 +546,269 @@ def read_pairs(path) -> pd.DataFrame:
     df = pd.read_csv(path, sep="\t", comment="#", header=None, dtype={0: str, 1: str, 3: str})
     df.columns = names[: df.shape[1]]
     return df
+
+
+# ---------------------------------------------------------------------------
+# Micro-C (MNase) library
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MicroCParams:
+    """Parameters of a synthetic Micro-C library, made with MNase.
+
+    The genome is drawn as :func:`generate` draws it, from the same seed and
+    genome parameters: the defaults give the genome of the DpnII library, so
+    that one index serves both. Rates are fractions of ``n_pairs``.
+    """
+
+    seed: int = 1984
+    n_chroms: int = 3
+    chrom_len_range: tuple[int, int] = (10_000, 30_000)
+    gc_range: tuple[float, float] = (0.40, 0.60)
+    dpnii_spacing: tuple[int, int] = (150, 600)
+    hindiii_spacing: tuple[int, int] = (2_500, 6_000)
+    n_pairs: int = 6_000
+    #: Nucleosome repeat length: the distance between consecutive dyads...
+    nrl: int = 165
+    #: ... give or take this much, drawn for each gap.
+    nrl_jitter: int = 5
+    #: F, the length of DNA a nucleosome protects from MNase, about its dyad.
+    protected: int = 147
+    #: How far each end of a protected fragment strays, in each molecule.
+    end_jitter: int = 2
+    read_len: int = 150
+    #: Exponent of the decay of cis contacts with their distance in
+    #: nucleosomes d, P(d) ~ d ** -alpha.
+    alpha: float = 1.2
+    #: Fraction of the ligated pairs whose nucleosomes are on two chromosomes.
+    trans_fraction: float = 0.10
+    #: Fraction of the pairs read from both ends of an unligated span of
+    #: several nucleosomes, which MNase left whole and size selection kept.
+    unligated_fraction: float = 0.0
+    #: The number of nucleosomes of an unligated span, drawn evenly.
+    unligated_spans: tuple[int, ...] = (2, 3)
+
+
+@dataclass
+class MicroCLibrary:
+    """Paths to a generated Micro-C library and its ground truth.
+
+    ``truth`` has one row per read pair: its ``kind`` (``contact``, cis or
+    trans, or ``unligated``), and for each mate (1 for R1, 2 for R2) its
+    chromosome, strand, 1-based 5' end (``five``) and the 1-based dyad of its
+    nucleosome (``dyad``); ``nucleosomes``, the number of nucleosomes between
+    the two dyads (cis), or in an unligated span.
+    """
+
+    root: Path
+    params: MicroCParams
+    genome: Path
+    genome_gz: Path
+    reads1: Path
+    reads2: Path
+    truth_path: Path
+    chroms: dict[str, str]
+    #: 0-based dyads of the nucleosomes of each chromosome.
+    dyads: dict[str, np.ndarray]
+    truth: pd.DataFrame = field(repr=False)
+
+    @property
+    def chrom_sizes(self) -> dict[str, int]:
+        return {name: len(seq) for name, seq in self.chroms.items()}
+
+
+def _place_dyads(rng, length, params):
+    """Dyads every nrl bp, give or take nrl_jitter, as far from the ends of
+    the chromosome as a protected fragment reaches."""
+    reach = params.protected // 2 + params.end_jitter + 1
+    dyads = []
+    dyad = reach + int(rng.integers(0, params.nrl))
+    while dyad + reach < length:
+        dyads.append(dyad)
+        dyad += params.nrl + int(rng.integers(-params.nrl_jitter, params.nrl_jitter + 1))
+    return np.array(dyads, dtype=int)
+
+
+class _MicroCSampler:
+    """Draws read pairs from the nucleosomes of a genome."""
+
+    def __init__(self, rng, params, chroms, dyads):
+        self.rng = rng
+        self.p = params
+        self.chroms = chroms
+        self.dyads = dyads
+        self.names = list(chroms)
+        self.weights = np.array([len(dyads[c]) for c in self.names], dtype=float)
+
+    def _chrom(self, exclude=None):
+        weights = self.weights.copy()
+        if exclude is not None:
+            weights[self.names.index(exclude)] = 0
+        return self.names[int(self.rng.choice(len(self.names), p=weights / weights.sum()))]
+
+    def _protected(self, chrom, i):
+        """The 0-based, half-open span MNase leaves of nucleosome i: F bp
+        centred on its dyad, each end jittered."""
+        jitter = self.p.end_jitter
+        e1, e2 = (int(e) for e in self.rng.integers(-jitter, jitter + 1, size=2))
+        dyad = int(self.dyads[chrom][i])
+        return dyad - (self.p.protected - 1) // 2 + e1, dyad + self.p.protected // 2 + 1 + e2
+
+    def _reads(self, molecule):
+        """R1, the first read_len bases of the molecule, and R2, those of its
+        other strand; a molecule shorter than read_len is read to its end."""
+        return molecule[: self.p.read_len], revcomp(molecule)[: self.p.read_len]
+
+    def contact(self):
+        """Two nucleosomes, A and B, each ligated as is or reverse
+        complemented, A then B."""
+        rng, p = self.rng, self.p
+        if rng.random() < p.trans_fraction:
+            c1 = self._chrom()
+            c2 = self._chrom(exclude=c1)
+            i = int(rng.integers(0, len(self.dyads[c1])))
+            j = int(rng.integers(0, len(self.dyads[c2])))
+            nucleosomes = -1
+        else:
+            c1 = c2 = self._chrom()
+            n = len(self.dyads[c1])
+            d = np.arange(1, n)
+            # P(d) ~ d ** -alpha per pair of nucleosomes, of which n - d are d apart
+            weights = d**-p.alpha * (n - d)
+            nucleosomes = int(rng.choice(d, p=weights / weights.sum()))
+            i = int(rng.integers(0, n - nucleosomes))
+            j = i + nucleosomes
+            if rng.random() < 0.5:
+                i, j = j, i
+        a, a_end = self._protected(c1, i)
+        b, b_end = self._protected(c2, j)
+        o_a, o_b = ("+" if rng.random() < 0.5 else "-" for _ in range(2))
+        s_a, s_b = self.chroms[c1][a:a_end], self.chroms[c2][b:b_end]
+        molecule = (s_a if o_a == "+" else revcomp(s_a)) + (s_b if o_b == "+" else revcomp(s_b))
+        seq1, seq2 = self._reads(molecule)
+        # The 1-based 5' end of each read, and its strand (validated against
+        # bwa mem -5SPM)
+        five1, strand1 = (a + 1, "+") if o_a == "+" else (a_end, "-")
+        five2, strand2 = (b_end, "-") if o_b == "+" else (b + 1, "+")
+        row = {
+            "kind": "contact",
+            "nucleosomes": nucleosomes,
+            "chr1": c1,
+            "strand1": strand1,
+            "five1": five1,
+            "dyad1": int(self.dyads[c1][i]) + 1,
+            "chr2": c2,
+            "strand2": strand2,
+            "five2": five2,
+            "dyad2": int(self.dyads[c2][j]) + 1,
+        }
+        return seq1, seq2, row
+
+    def unligated(self):
+        """A span of consecutive nucleosomes that MNase left whole, read from
+        both ends, in either orientation: an inward (+-) pair."""
+        rng = self.rng
+        span = int(rng.choice(self.p.unligated_spans))
+        chrom = self._chrom()
+        i = int(rng.integers(0, len(self.dyads[chrom]) - span + 1))
+        start, _ = self._protected(chrom, i)
+        _, end = self._protected(chrom, i + span - 1)
+        molecule = self.chroms[chrom][start:end]
+        left = (start + 1, "+", int(self.dyads[chrom][i]) + 1)
+        right = (end, "-", int(self.dyads[chrom][i + span - 1]) + 1)
+        if rng.random() < 0.5:
+            first, second = left, right
+        else:
+            molecule = revcomp(molecule)
+            first, second = right, left
+        seq1, seq2 = self._reads(molecule)
+        row = {"kind": "unligated", "nucleosomes": span, "chr1": chrom, "chr2": chrom}
+        for mate, (five, strand, dyad) in (("1", first), ("2", second)):
+            row.update({f"strand{mate}": strand, f"five{mate}": five, f"dyad{mate}": dyad})
+        return seq1, seq2, row
+
+
+def generate_microc(out_dir, params: MicroCParams | None = None) -> MicroCLibrary:
+    """Write a synthetic genome, Micro-C library and truth table to
+    ``out_dir``: ``genome.fa`` (and ``.gz``), ``reads_R1.fq.gz``,
+    ``reads_R2.fq.gz``, ``truth.tsv`` and ``params.json``."""
+    params = MicroCParams() if params is None else params
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(params.seed)
+    genome_params = SimParams(
+        seed=params.seed,
+        n_chroms=params.n_chroms,
+        chrom_len_range=params.chrom_len_range,
+        gc_range=params.gc_range,
+        dpnii_spacing=params.dpnii_spacing,
+        hindiii_spacing=params.hindiii_spacing,
+    )
+    chroms, _ = _make_genome(rng, genome_params)
+    dyads = {name: _place_dyads(rng, len(seq), params) for name, seq in chroms.items()}
+    lib = MicroCLibrary(
+        root=out_dir,
+        params=params,
+        genome=out_dir / "genome.fa",
+        genome_gz=out_dir / "genome.fa.gz",
+        reads1=out_dir / "reads_R1.fq.gz",
+        reads2=out_dir / "reads_R2.fq.gz",
+        truth_path=out_dir / "truth.tsv",
+        chroms=chroms,
+        dyads=dyads,
+        truth=pd.DataFrame(),
+    )
+    sampler = _MicroCSampler(rng, params, chroms, dyads)
+    n_unligated = int(round(params.unligated_fraction * params.n_pairs))
+    pairs = [sampler.unligated() for _ in range(n_unligated)]
+    pairs += [sampler.contact() for _ in range(params.n_pairs - n_unligated)]
+    # Kinds interleaved; read names follow file order
+    order = rng.permutation(len(pairs))
+    names = [f"mc{i:06d}" for i in range(len(pairs))]
+    rows, fq1, fq2 = [], [], []
+    for name, k in zip(names, order):
+        seq1, seq2, row = pairs[int(k)]
+        rows.append({"read_id": name, **row})
+        fq1.append((name, seq1))
+        fq2.append((name, seq2))
+    lib.truth = pd.DataFrame(rows)
+
+    _write_fasta(lib.genome, chroms)
+    with open(lib.genome, "rb") as src, open(lib.genome_gz, "wb") as raw:
+        with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as dst:
+            dst.write(src.read())
+    _write_fastq(lib.reads1, fq1)
+    _write_fastq(lib.reads2, fq2)
+    lib.truth.to_csv(lib.truth_path, sep="\t", index=False)
+    with open(out_dir / "params.json", "w") as handle:
+        json.dump(asdict(params), handle, indent=2)
+    return lib
+
+
+def truth_pairs(lib: MicroCLibrary, path, shift=0) -> Path:
+    """Write the pairs of a Micro-C library as hicstuff writes them from 5'
+    ends (mapping mode 5spm), from its truth: each mate at its 5' end, the
+    mates ordered by position, with the chromosome sizes in the header. With
+    a shift, each mate is moved by it towards its dyad instead, by strand."""
+    t = lib.truth
+    rank = {name: i for i, name in enumerate(lib.chroms)}
+    rows = []
+    for row in t.itertuples(index=False):
+        ends = []
+        for mate in ("1", "2"):
+            strand = getattr(row, "strand" + mate)
+            pos = getattr(row, "five" + mate) + (shift if strand == "+" else -shift)
+            ends.append((rank[getattr(row, "chr" + mate)], pos, getattr(row, "chr" + mate), strand))
+        first, second = sorted(ends)
+        rows.append(
+            f"{row.read_id}\t{first[2]}\t{first[1]}\t{second[2]}\t{second[1]}\t{first[3]}\t{second[3]}\n"
+        )
+    path = Path(path)
+    with open(path, "w") as handle:
+        handle.write("## pairs format v1.0\n#sorted: readID\n")
+        handle.write("#columns: readID chr1 pos1 chr2 pos2 strand1 strand2\n")
+        for name, size in lib.chrom_sizes.items():
+            handle.write(f"#chromsize: {name} {size}\n")
+        handle.writelines(rows)
+    return path
