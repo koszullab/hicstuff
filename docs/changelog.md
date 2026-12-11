@@ -6,6 +6,8 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+## [4.2.0] - 2026-12-11
+
 ### Breaking changes
 
 - `hicstuff pipeline` without `--enzyme` infers the restriction enzymes of the

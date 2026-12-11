@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hicstuff"
-version = "4.1.0"
+version = "4.2.0"
 description = "General purpose stuff to generate and handle Hi-C data in its simplest form."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -186,7 +186,7 @@ omit = [
 fail_under = 85
 
 [tool.bumpversion]
-current_version = "4.1.0"
+current_version = "4.2.0"
 # X.Y.Z, or X.Y.ZrcN for a release candidate (PEP 440). `bump minor` (or patch,
 # or major) makes the next release; `bump --new-version X.Y.Zrc1` a candidate
 # for it, `bump pre_n` the next candidate, `bump pre_l` the release itself.
