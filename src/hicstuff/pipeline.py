@@ -1418,7 +1418,7 @@ def _cuts_at_no_site(enzyme):
     if not isinstance(enzyme, str):
         return False
     name = enzyme.strip()
-    return name.isdigit() or name.lower() in ("mnase", "dnase")
+    return name.isdigit() or name.lower() in hmn.NUCLEASES
 
 
 def _enzymes(enzyme):
