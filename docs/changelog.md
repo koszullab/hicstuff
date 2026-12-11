@@ -20,6 +20,16 @@ follow [semantic versioning](https://semver.org).
   with bowtie2 and bwa. `--min-len` (`-l`) of `hicstuff iteralign`, and
   `min_len`, still set it.
 
+### Fixed
+
+- `hicstuff pipeline -f` refuses `-e mnase` and `-e dnase`, in any case, as it
+  refused a chunk size: they cut the genome into chunks of 100 bp, at no
+  restriction site, which it filtered as restriction fragments, the uncuts and
+  loops of chunks. `full_pipeline` refuses them too, and a chunk size, with
+  `filter_events=True`, raising `ValueError` before the run writes anything;
+  the command line exits with the same message: "Filtering 3C events (-f)
+  needs restriction enzymes: MNase, DNase and chunk sizes cut at no site."
+
 ## [4.2.0] - 2026-12-11
 
 ### Breaking changes

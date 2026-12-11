@@ -608,7 +608,23 @@ def test_pipeline_command(runner, synthetic_lib, final_pairs, tmp_path, monkeypa
     invoke(runner, *args, "-F")
     # Filtering 3C events requires restriction fragments
     result = invoke(runner, *args, "-F", "-f", "-e", "5000", exit_code=2)
-    assert "Cannot filter events" in text(result)
+    assert hpi.FILTER_NEEDS_SITES in text(result)
+
+
+@pytest.mark.parametrize("enzyme", ["100", "mnase", "DNase"])
+def test_pipeline_refuses_to_filter_without_restriction_sites(enzyme, runner, tmp_path):
+    """-f is refused with a chunk size, mnase or dnase, in any case, which cut
+    at no site, before the run writes anything: mnase and dnase, turned into
+    chunks of 100 bp, were filtered as restriction fragments."""
+    out = tmp_path / "out"
+    result = invoke(
+        runner,
+        *("pipeline", "-S", "pairs", "-e", enzyme, "-f", "-o", out),
+        *("-g", "test_data/genome/seq.fa", "test_data/valid.pairs"),
+        exit_code=2,
+    )
+    assert hpi.FILTER_NEEDS_SITES in text(result)
+    assert not out.exists()
 
 
 def test_pipeline_command_line(runner, monkeypatch):

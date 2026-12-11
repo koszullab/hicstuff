@@ -1249,8 +1249,10 @@ def pipeline(
         hicstuff pipeline -e DpnII -g ref.fa \\
             L1_R1.fq.gz,L2_R1.fq.gz L1_R2.fq.gz,L2_R2.fq.gz
     """
-    if filter_events and enzyme is not None and enzyme.isdigit():
-        raise click.UsageError("Cannot filter events without specifying a restriction enzyme.")
+    # MNase, DNase and chunk sizes, which cut at no site, are refused before
+    # mnase and dnase are turned into chunks of 100 bp, below
+    if filter_events and hpi._cuts_at_no_site(enzyme):
+        raise click.UsageError(hpi.FILTER_NEEDS_SITES)
     if matfmt is not None:
         if matrix not in (None, matfmt):
             raise click.UsageError(

@@ -198,10 +198,10 @@ half the reads aligned.
 | `--duplicates` (`-D`) | PCR duplicates: one pair is kept among those with the same coordinates |
 | `--exclude chrM,2u` (`-E`) | These chromosomes, from the cool and metacool files only |
 
-`--filter` needs a restriction enzyme: with a fragment size, no fragment is a
-restriction fragment, and the run refuses it (though not `mnase` or `dnase`,
-which it then filters as 100 bp fragments). [Filtering 3C events](filter.md)
-explains how the thresholds are chosen, and how to check them.
+`--filter` needs a restriction enzyme: with a fragment size, `mnase` or
+`dnase`, no fragment is a restriction fragment, and the run refuses it before
+it starts. [Filtering 3C events](filter.md) explains how the thresholds are
+chosen, and how to check them.
 
 ## The contact map
 

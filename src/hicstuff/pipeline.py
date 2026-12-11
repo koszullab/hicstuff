@@ -490,6 +490,13 @@ MATRIX_FORMATS = ("graal", "bg2", "cool", "metacool", "none")
 # no enzyme and its reads tell none, or it does not start from reads
 DEFAULT_CHUNK = 5000
 
+#: Why filtering 3C events (-f) is refused with an enzyme that cuts at no
+#: site: its uncuts and loops are those of restriction fragments.
+FILTER_NEEDS_SITES = (
+    "Filtering 3C events (-f) needs restriction enzymes: MNase, DNase and chunk sizes cut at "
+    "no site."
+)
+
 # From this many contigs in the matrix, a cool matrix is slow to write: cooler
 # tries to store the contig of each bin as an HDF5 enum of one member per
 # contig, which takes a time that grows with the square of their number, for
@@ -1238,15 +1245,31 @@ def pairs2metacool(
     )
 
 
+def _cuts_at_no_site(enzyme):
+    """Whether enzyme, as full_pipeline takes it, cuts the genome at no
+    restriction site: a fragment size (an integer, or its digits), mnase or
+    dnase, in any case.
+
+    Examples
+    --------
+    >>> [_cuts_at_no_site(e) for e in (100, "5000", "MNase", "dnase", "DpnII", None)]
+    [True, True, True, True, False, False]
+    """
+    if isinstance(enzyme, (int, np.integer)):
+        return True
+    if not isinstance(enzyme, str):
+        return False
+    name = enzyme.strip()
+    return name.isdigit() or name.lower() in ("mnase", "dnase")
+
+
 def _enzymes(enzyme):
     """The names of the restriction enzymes of enzyme, as pairs2metacool takes
     it, a list; None for a fragment size, mnase or dnase, which cut at no site,
     or for None."""
-    if enzyme is None or isinstance(enzyme, int) or str(enzyme).isdigit():
+    if enzyme is None or _cuts_at_no_site(enzyme):
         return None
     if isinstance(enzyme, str):
-        if enzyme.lower() in ("mnase", "dnase"):
-            return None
         enzyme = enzyme.split(",")
     return [name.strip() for name in enzyme]
 
@@ -1865,7 +1888,10 @@ def full_pipeline(
         The pairs of mode 5spm record each mate at its aligned 5' end, those of
         the other modes at the leftmost base of its alignment.
     filter_events : bool
-        Filter spurious or uninformative 3C events. Requires a restriction enzyme.
+        Filter spurious or uninformative 3C events. Requires a restriction
+        enzyme, given or inferred from the reads: a fragment size, mnase or
+        dnase (in any case), which cut at no site, raise ValueError before
+        the run writes anything.
     force : bool
         If True, overwrite existing files with the same name as output.
     prefix : str or None
@@ -1968,6 +1994,10 @@ def full_pipeline(
         msg = f"Unknown matrix format {mat_fmt!r}: choose graal, bg2, cool, metacool or none."
         logger.error(msg)
         raise ValueError(msg)
+    # The uncuts and loops of filtering are those of restriction fragments
+    if filter_events and _cuts_at_no_site(enzyme):
+        logger.error(FILTER_NEEDS_SITES)
+        raise ValueError(FILTER_NEEDS_SITES)
     # The options of the cool matrix that metacool and none refuse, then the
     # binning, a bin size or a BED file of bins, which is read: all before the
     # run writes anything.
