@@ -21,6 +21,7 @@ import pysam
 import pytest
 
 import hicstuff.bwamem as hbm
+import hicstuff.digest as hcd
 import hicstuff.io as hio
 import hicstuff.pipeline as hpi
 import hicstuff.stats as hcs
@@ -742,6 +743,49 @@ def test_filter_pcr_dup():
     os.unlink(test_rm.name)
 
 
+#: Indexed pairs sorted by coordinates: duplicates of rA, rC and r"E, a
+#: blank line, and names in quotes, read by the csv module from the first on.
+DUPLICATED_PAIRS = [
+    "rA\tseq1\t10\tseq1\t50\t+\t+\t1\t2\n",
+    "rB\tseq1\t10\tseq1\t50\t+\t+\t1\t2\n",
+    "\n",
+    "rC\tseq1\t10\tseq1\t60\t+\t+\t1\t2\n",
+    '"r\tD"\tseq1\t10\tseq1\t60\t+\t+\t1\t2\n',
+    '"r""E"\tseq1\t20\tseq1\t60\t+\t-\t1\t2\n',
+    "rF\tseq1\t20\tseq1\t60\t+\t-\t1\t2\n",
+    "rG\tseq2\t5\tseq2\t9\t-\t-\t3\t3\n",
+]
+
+
+@pytest.mark.parametrize(
+    ("first", "kept", "n_read"),
+    [(0, ["rA", "rC", '"r""E"', "rG"], 7), (5, ['"r""E"', "rG"], 3)],
+    ids=["plain-lines-first", "quotes-first"],
+)
+def test_filter_pcr_dup_reads_any_line(first, kept, n_read, tmp_path, caplog, monkeypatch):
+    """Lines with a field in quotes, which may hold a tab, are read by the
+    csv module, as are the lines after them, and blank lines are skipped:
+    the first pair of each run at the same coordinates is kept, as the csv
+    module writes it. The lines kept are written two at a time."""
+    monkeypatch.setattr(hpi, "_PAIRS_BATCH", 2)
+    caplog.set_level(logging.INFO)
+    header = (
+        "## pairs format v1.0\n#sorted: chr1-chr2-pos1-pos2\n"
+        "#columns: readID chr1 pos1 chr2 pos2 strand1 strand2 frag1 frag2\n"
+    )
+    pairs, pcr_free = tmp_path / "sorted.pairs", tmp_path / "pcrfree.pairs"
+    pairs.write_text(header + "".join(DUPLICATED_PAIRS[first:]))
+    assert hpi.filter_pcr_dup(str(pairs), str(pcr_free)) == len(kept)
+    lines = {line.split("\t")[0]: line for line in DUPLICATED_PAIRS}
+    assert (
+        pcr_free.read_bytes()
+        == (header + "".join(lines[name].replace("\n", "\r\n") for name in kept)).encode()
+    )
+    assert f"PCR duplicates have been filtered out ({n_read - len(kept)}/{n_read} pairs)" in (
+        caplog.text
+    )
+
+
 def test_filter_pcr_dup_after_coordinate_sort(tmp_path):
     """A pair at the same positions on other strands does not hide a duplicate."""
     header = (
@@ -993,11 +1037,12 @@ def _samtools_version():
     return tuple(int(x) for x in re.match(rb"samtools (\d+)\.(\d+)", out).groups())
 
 
-def _write_bam(path, reads, header_hd=None):
+def _write_bam(path, reads, header_hd=None, refs=BAM_REFS):
     """Write reads of 20 bases, given as (name, ref_id, pos, reverse, mapq)
-    in that order, to a BAM file. ref_id -1 makes an unmapped read. A sixth
-    element is the CIGAR string of the alignment, 20M by default."""
-    header = {"HD": header_hd or {"VN": "1.6"}, "SQ": [{"SN": n, "LN": ln} for n, ln in BAM_REFS]}
+    in that order, to a BAM file of the contigs refs. ref_id -1 makes an
+    unmapped read. A sixth element is the CIGAR string of the alignment, 20M
+    by default."""
+    header = {"HD": header_hd or {"VN": "1.6"}, "SQ": [{"SN": n, "LN": ln} for n, ln in refs]}
     with pysam.AlignmentFile(str(path), "wb", header=header) as bam:
         for name, ref_id, pos, reverse, mapq, *cigar in reads:
             read = pysam.AlignedSegment(bam.header)
@@ -1072,12 +1117,12 @@ def _alignments(rng, names):
     }
 
 
-def _write_info_contigs(tmp_path):
-    """Write tmp_path/info_contigs.txt, of the contigs of BAM_REFS."""
+def _write_info_contigs(tmp_path, refs=BAM_REFS):
+    """Write tmp_path/info_contigs.txt, of the contigs refs."""
     info_contigs = tmp_path / "info_contigs.txt"
     info_contigs.write_text(
         "contig\tlength\tn_frags\tcumul_length\n"
-        + "".join(f"{name}\t{length}\t1\t0\n" for name, length in BAM_REFS)
+        + "".join(f"{name}\t{length}\t1\t0\n" for name, length in refs)
     )
     return info_contigs
 
@@ -1325,6 +1370,105 @@ def test_bam2pairs_records_5_prime_ends_of_bams_in_another_order(tmp_path, order
     sort_dir.mkdir()
 
     _run_bam2pairs(tmp_path, mates, tmp_dir=str(sort_dir), five_prime=True)
+
+
+#: The restriction tables of the contigs of alignments: B"x is named in
+#: quotes in a pairs file, C is shorter than FIVE_SPM_MIN_SIZE.
+FIVE_SPM_TABLE = {"A": [0, 100, 500, 1000], 'B"x': [0, 300, 1000], "C": [0, 50]}
+FIVE_SPM_MIN_SIZE = 100
+#: The alignments of the mates of read pairs, as _write_bam takes them:
+#: pairs to flip, of a mate below MAPQ 30, on a contig too short, at the ends
+#: of a contig, with mate suffixes, or with a contig or a name in quotes,
+#: which _five_spm_pairs writes as bam2pairs writes any line.
+FIVE_SPM_MATES = [
+    (("r1", 0, 600, True, 60), ("r1", 0, 150, False, 60)),
+    (("r2", 1, 10, False, 60), ("r2", 0, 400, True, 60)),
+    (('r"3', 0, 200, False, 60), ('r"3', 0, 700, True, 60)),
+    (("r4", 0, 300, False, 60), ("r4", 2, 5, False, 60)),
+    (("r5", 0, 300, False, 60), ("r5", 1, 5, False, 10)),
+    (("r6/1", 1, 800, True, 60), ("r6/2", 1, 100, False, 60)),
+    (("r7", 2, 10, True, 60), ("r7", 1, 50, False, 60)),
+    (("r8", 0, 980, True, 60), ("r8", 0, 0, False, 60)),
+    (("r9", 1, 450, False, 60), ("r9", 1, 450, True, 60)),
+]
+
+
+@pytest.mark.parametrize("no_cleanup", [False, True], ids=["indexed-pairs", "no-cleanup"])
+def test_five_spm_pairs_are_those_of_bam2pairs(no_cleanup, tmp_path, monkeypatch):
+    """The indexed pairs written from the alignments of bwa mem -5SPM, as
+    they come, are those that bam2pairs and attribute_fragments write from
+    BAM files of the alignments, once sorted, many pairs at a time or one by
+    one. With -n, the BAM files are those of the alignments, and the pairs
+    file is that of bam2pairs, in the order of the alignments."""
+    monkeypatch.setattr(hpi, "_PAIRS_BATCH", 2)
+    refs = [(name, sites[-1]) for name, sites in FIVE_SPM_TABLE.items()]
+    for mate, bam in enumerate(("for.bam", "rev.bam")):
+        _write_bam(tmp_path / bam, [pair[mate] for pair in FIVE_SPM_MATES], refs=refs)
+    info_contigs = str(_write_info_contigs(tmp_path, refs))
+    hpi.bam2pairs(
+        str(tmp_path / "for.bam"),
+        str(tmp_path / "rev.bam"),
+        str(tmp_path / "valid.pairs"),
+        info_contigs,
+        five_prime=True,
+    )
+    n_short = hcd.attribute_fragments(
+        str(tmp_path / "valid.pairs"),
+        str(tmp_path / "valid_idx.pairs"),
+        FIVE_SPM_TABLE,
+        min_size=FIVE_SPM_MIN_SIZE,
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    written = {}
+    if no_cleanup:
+        written = dict(
+            bams=(str(out / "for.bam"), str(out / "rev.bam")), out_pairs=str(out / "valid.pairs")
+        )
+    with (
+        pysam.AlignmentFile(str(tmp_path / "for.bam")) as ends1,
+        pysam.AlignmentFile(str(tmp_path / "rev.bam")) as ends2,
+    ):
+        counts = hpi._five_spm_pairs(
+            zip(ends1, ends2),
+            (ends1.header, ends2.header),
+            str(out / "valid_idx.pairs"),
+            info_contigs,
+            FIVE_SPM_TABLE,
+            min_size=FIVE_SPM_MIN_SIZE,
+            **written,
+        )
+    assert counts == {"total": 18, "mapped": 17, "short": n_short, "too_short": {"C"}}
+    assert n_short == 2
+    names = ["valid_idx.pairs", "valid.pairs"] if no_cleanup else ["valid_idx.pairs"]
+    for name in names:
+        for directory in (tmp_path, out):
+            hio.sort_pairs(
+                str(directory / name), str(directory / f"sorted_{name}"), keys=hpi.COORD_SORT_KEYS
+            )
+        assert (out / f"sorted_{name}").read_bytes() == (tmp_path / f"sorted_{name}").read_bytes()
+    assert hio.get_pairs_header(str(out / "valid_idx.pairs"))[1] == "#sorted: none"
+    with open(tmp_path / "sorted_valid_idx.pairs", newline="") as pairs:
+        # Contigs byte by byte: a quote before A
+        assert _data_lines(pairs) == [
+            'r6\t"B""x"\t101\t"B""x"\t820\t+\t-\t3\t4\r\n',
+            'r9\t"B""x"\t451\t"B""x"\t470\t+\t-\t4\t4\r\n',
+            'r2\tA\t420\t"B""x"\t11\t-\t+\t1\t3\r\n',
+            "r8\tA\t1\tA\t1000\t+\t-\t0\t2\r\n",
+            "r1\tA\t151\tA\t620\t+\t-\t1\t2\r\n",
+            '"r""3"\tA\t201\tA\t720\t+\t-\t1\t2\r\n',
+        ]
+    if no_cleanup:
+        with open(tmp_path / "valid.pairs") as reference, open(out / "valid.pairs") as pairs:
+            assert _data_lines(pairs) == _data_lines(reference)
+        for bam in ("for.bam", "rev.bam"):
+            records = []
+            for directory in (tmp_path, out):
+                with pysam.AlignmentFile(str(directory / bam)) as alignments:
+                    records.append((str(alignments.header), [r.to_string() for r in alignments]))
+            assert records[0] == records[1]
+    else:
+        assert sorted(os.listdir(out)) == ["sorted_valid_idx.pairs", "valid_idx.pairs"]
 
 
 def _run_from_pairs(tmp_path, name, **kwargs):
@@ -2034,6 +2178,52 @@ def test_full_pipeline_reads_indexed_pairs_without_writing_them(tmp_path, compre
     )
     assert "valid_idx.pairs.gz" in runs["run"]
     assert runs["run"] == runs["reference"]
+
+
+def test_full_pipeline_keeps_indexed_pairs_named_as_its_own(tmp_path):
+    """Indexed pairs given in the output directory, named as the final pairs
+    of the run, are read, and kept: they were overwritten by the run's
+    pairs, then deleted."""
+    before = open("test_data/valid_idx.pairs", "rb").read()
+    runs = {}
+    for name in ("run", "reference"):
+        out_dir = tmp_path / name
+        out_dir.mkdir()
+        # The reference reads the same pairs from elsewhere
+        given = out_dir / "valid_idx.pairs" if name == "run" else tmp_path / "reference.pairs"
+        given.write_bytes(before)
+        hpi.full_pipeline(
+            genome="test_data/genome/seq.fa",
+            input1=str(given),
+            start_stage="pairs_idx",
+            enzyme="DpnII",
+            out_dir=str(out_dir),
+            mat_fmt="graal",
+        )
+        runs[name] = _outputs(out_dir)
+    assert runs["run"].pop("valid_idx.pairs") == before
+    assert runs["run"] == runs["reference"]
+    assert sorted(runs["run"]["valid_idx.pairs.gz"].splitlines(keepends=True)) == sorted(
+        before.replace(b"#sorted: readID", b"#sorted: chr1-chr2-pos1-pos2").splitlines(
+            keepends=True
+        )
+    )
+
+
+def test_full_pipeline_sorts_in_the_memory_given(tmp_path, caplog):
+    """sort_buffer is the memory of each sort of the pairs, by coordinates
+    and, for a graal matrix, by fragments: a small one, which sorts them in
+    many parts, gives the same outputs. An invalid one is refused before the
+    run writes anything."""
+    kwargs = dict(filter_events=True, pcr_duplicates=True, mat_fmt="graal")
+    outputs = _outputs(_run_from_pairs(tmp_path, "reference", **kwargs))
+    assert _outputs(_run_from_pairs(tmp_path, "small", sort_buffer="1K", **kwargs)) == outputs
+    with pytest.raises(ValueError, match="Invalid sort buffer size '2GB'"):
+        _run_from_pairs(tmp_path, "invalid", sort_buffer="2GB")
+    assert ("ERROR", "Invalid sort buffer size '2GB': give a number and a unit (2G).") in [
+        (r.levelname, r.getMessage()) for r in caplog.records
+    ]
+    assert not (tmp_path / "invalid").exists()
 
 
 def test_full_pipeline_refuses_no_sequences_with_the_default_cool(tmp_path, caplog):

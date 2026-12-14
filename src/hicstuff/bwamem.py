@@ -23,11 +23,13 @@ This module contains the following functions:
 - write_fasta
 - align
 - iterative_align
+- paired_alignments
 - align_pairs
 """
 
 import contextlib
 import importlib.metadata
+import itertools
 import os
 import subprocess as sp
 import tempfile
@@ -504,14 +506,204 @@ def iterative_align(
     _sort_by_name(unsorted, out_bam, threads)
 
 
-def align_pairs(reads1, reads2, genome, bam1, bam2, threads=1, backend="python", tmp_dir=None):
-    """Align read pairs with ``bwa mem -5SPM``, and write each mate's primary
-    alignments to a BAM file sorted by read name.
+def _five_spm_command(threads, reads):
+    """The command line of bwa mem -5SPM that the @PG line of pybwa's
+    alignments of reads records."""
+    return f"bwa mem {FIVE_SPM} -t {threads} -v 1 <index> {reads}"
+
+
+def _different_names(name1, name2):
+    """The error of mates named differently, as the bwa program words it."""
+    return RuntimeError(
+        f'bwa mem {FIVE_SPM} failed: paired reads have different names: "{name1}", "{name2}"'
+    )
+
+
+def _warn_fewer_reads(shorter, longer):
+    """Log that the fastq file shorter has fewer reads than longer, whose
+    reads after the last of shorter bwa mem leaves out."""
+    logger.warning(
+        "%s has fewer reads than %s: bwa mem leaves out the reads of %s after the last of %s.",
+        shorter,
+        longer,
+        longer,
+        shorter,
+    )
+
+
+def _pybwa_pairs(reads1, reads2, index, threads, batch_size):
+    """The primary alignments of each pair of reads of two fastq files,
+    aligned with bwa mem -5SPM in-process, batch_size reads of each file at a
+    time, as :func:`align` aligns them. Reads after the end of the shorter
+    file are left out, as the bwa program leaves them out."""
+    from pybwa import BwaMem
+
+    aligner = BwaMem(index=index)
+    options = _options(threads, five_spm=True)
+    for batch1, batch2 in itertools.zip_longest(
+        _batches(reads1, batch_size), _batches(reads2, batch_size), fillvalue=[]
+    ):
+        if len(batch1) != len(batch2):
+            _warn_fewer_reads(
+                *((reads1, reads2) if len(batch1) < len(batch2) else (reads2, reads1))
+            )
+            n_pairs = min(len(batch1), len(batch2))
+            batch1, batch2 = batch1[:n_pairs], batch2[:n_pairs]
+        # As the bwa program, which compares the names of the mates trimmed
+        for query1, query2 in zip(batch1, batch2):
+            if query1.name != query2.name:
+                raise _different_names(query1.name, query2.name)
+        if not batch1:
+            break
+        aligned1 = aligner.align(batch1, options)
+        aligned2 = aligner.align(batch2, options)
+        for records1, records2 in zip(aligned1, aligned2):
+            yield _primary(records1), _primary(records2)
+        if len(batch1) < batch_size:
+            break
+
+
+def _program_failed(proc, stderr, error=None):
+    """The error of the bwa program, with the last line it wrote to stderr,
+    or else error; the program is stopped first."""
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait()
+    stderr.seek(0)
+    lines = stderr.read().decode(errors="replace").strip().splitlines()
+    reason = lines[-1] if lines else str(error)
+    return RuntimeError(f"bwa mem {FIVE_SPM} failed (exit code {proc.returncode}): {reason}")
+
+
+def _program_warnings(stderr, reads1, reads2):
+    """Log the warning of the bwa program that matters, from what it wrote to
+    stderr: that of a fastq file with fewer reads than the other, once, as
+    pybwa logs it. bwa writes it again each time it reads the longer file
+    on, and writes other lines, which tell nothing wrong."""
+    stderr.seek(0)
+    text = stderr.read().decode(errors="replace")
+    if "the 1st file has fewer sequences" in text:
+        _warn_fewer_reads(reads1, reads2)
+    elif "the 2nd file has fewer sequences" in text:
+        _warn_fewer_reads(reads2, reads1)
+
+
+def _program_pairs(sam, proc, stderr, reads1, reads2):
+    """The primary alignments of each pair of reads in the SAM records that
+    the bwa program writes as it aligns reads1 and reads2: those of the first
+    mate, then those of the second. Raises RuntimeError if bwa fails, once its
+    records are read."""
+    first = None
+    try:
+        for record in sam:
+            flag = record.flag
+            # Secondary and supplementary alignments
+            if flag & 0x900:
+                continue
+            if flag & 0x40:
+                if first is not None:
+                    break
+                first = record
+                continue
+            if first is None or first.query_name != record.query_name:
+                break
+            yield first, record
+            first = None
+        else:
+            if proc.wait() != 0:
+                raise _program_failed(proc, stderr)
+            if first is None:
+                _program_warnings(stderr, reads1, reads2)
+                return
+        raise RuntimeError(
+            f"bwa mem {FIVE_SPM} did not write the alignments of the mates of "
+            f"{(first or record).query_name} one after the other."
+        )
+    except (OSError, ValueError) as error:
+        # The output stopped short: bwa's error tells why
+        raise _program_failed(proc, stderr, error) from None
+
+
+@contextlib.contextmanager
+def paired_alignments(
+    reads1, reads2, genome, threads=1, backend="python", tmp_dir=None, batch_size=BATCH_SIZE
+):
+    """Align read pairs with ``bwa mem -5SPM``, for a block that reads the
+    primary alignment of each mate, pair by pair, in the order of the fastq
+    files.
 
     With the bwa program, the pairs are aligned in one call, whose output is
-    split by mate. With pybwa, each mate is aligned on its own, which gives
-    the same primary alignments: -S and -P leave mates to their own
-    alignments.
+    read as bwa writes it. With pybwa, the reads of each mate are aligned
+    batch_size at a time, as :func:`align` aligns them, which gives the same
+    primary alignments: -S and -P leave mates to their own alignments. Both
+    stop at the end of the shorter file, and refuse mates named differently.
+
+    Parameters
+    ----------
+    reads1, reads2 : str
+        Paths to the fastq files of the first and second mates, in the same
+        order, with the same names but for a final /1 or /2.
+    genome : str or pybwa.BwaIndex
+        The bwa index prefix, or with pybwa an index from :func:`load_index`.
+    threads : int
+        Threads of bwa mem, and of the reading of its output.
+    backend : str
+        "binary" or "python".
+    tmp_dir : str
+        Directory of the index that pybwa loads, when genome is a path.
+    batch_size : int
+        Reads of each file that pybwa aligns together.
+
+    Yields
+    ------
+    tuple
+        The SAM headers of the alignments of the first and second mates
+        (pysam.AlignmentHeader), and an iterator of the primary alignments of
+        each pair (two pysam.AlignedSegment), the first mate's first.
+
+    Raises
+    ------
+    RuntimeError
+        If bwa fails, for instance on mates named differently: when the block
+        starts, or as the pairs are read. The bwa program is stopped if the
+        block ends before it.
+    """
+    if backend == "python":
+        with loaded_index(genome, tmp_dir) as index:
+            headers = tuple(
+                _header(index, _five_spm_command(threads, reads)) for reads in (reads1, reads2)
+            )
+            yield headers, _pybwa_pairs(reads1, reads2, index, threads, batch_size)
+        return
+
+    command = ["bwa", "mem", "-v", "1", FIVE_SPM, "-t", str(threads), genome, reads1, reads2]
+    with (
+        tempfile.TemporaryFile() as stderr,
+        sp.Popen(command, stdout=sp.PIPE, stderr=stderr) as proc,
+    ):
+        try:
+            try:
+                sam = ps.AlignmentFile(proc.stdout, "r", threads=threads)
+            except (OSError, ValueError) as error:
+                # bwa stopped before it wrote a SAM header: its error tells why
+                raise _program_failed(proc, stderr, error) from None
+            with sam:
+                yield (sam.header, sam.header), _program_pairs(sam, proc, stderr, reads1, reads2)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def align_pairs(reads1, reads2, genome, bam1, bam2, threads=1, backend="python", tmp_dir=None):
+    """Align read pairs with ``bwa mem -5SPM``, and write each mate's primary
+    alignment to a BAM file, in the order of the fastq files: the alignment of
+    the n-th read of reads1 is the n-th record of bam1, that of its mate the
+    n-th record of bam2. bam2pairs pairs the mates of such files read by
+    read, without sorting them.
+
+    The pairs are aligned by :func:`paired_alignments`: with the bwa program,
+    in one call, and with pybwa, each mate on its own, which gives the same
+    primary alignments.
 
     Parameters
     ----------
@@ -523,7 +715,7 @@ def align_pairs(reads1, reads2, genome, bam1, bam2, threads=1, backend="python",
     bam1, bam2 : str
         Paths to the BAM files to write, for each mate.
     threads : int
-        Threads of bwa mem and of BAM compression and sorting.
+        Threads of bwa mem and of BAM compression.
     backend : str
         "binary" or "python".
     tmp_dir : str
@@ -532,47 +724,23 @@ def align_pairs(reads1, reads2, genome, bam1, bam2, threads=1, backend="python",
     Raises
     ------
     RuntimeError
-        If the bwa program fails, for instance on mates named differently.
-        Nothing is left of its output.
+        If bwa fails, for instance on mates named differently. Nothing is
+        left of its output.
     """
-    if backend == "python":
-        with loaded_index(genome, tmp_dir) as index:
-            align(reads1, index, bam1, threads=threads, five_spm=True)
-            align(reads2, index, bam2, threads=threads, five_spm=True)
-        return
-
-    command = ["bwa", "mem", "-v", "1", FIVE_SPM, "-t", str(threads), genome, reads1, reads2]
-    unsorted = [bam1 + ".unsorted", bam2 + ".unsorted"]
     try:
-        with tempfile.TemporaryFile() as stderr:
-            with sp.Popen(command, stdout=sp.PIPE, stderr=stderr) as proc:
-                try:
-                    with ps.AlignmentFile(proc.stdout, "r") as sam, contextlib.ExitStack() as stack:
-                        outs = [
-                            stack.enter_context(
-                                ps.AlignmentFile(path, "wb", template=sam, threads=threads)
-                            )
-                            for path in unsorted
-                        ]
-                        for record in sam:
-                            if not (record.is_secondary or record.is_supplementary):
-                                outs[record.is_read2].write(record)
-                except (OSError, ValueError) as error:
-                    # bwa stopped before it wrote a SAM header: its error tells why
-                    proc.kill()
-                    reading_error = error
-                else:
-                    reading_error = None
-            if proc.returncode != 0 or reading_error is not None:
-                stderr.seek(0)
-                lines = stderr.read().decode(errors="replace").strip().splitlines()
-                reason = lines[-1] if lines else str(reading_error)
-                raise RuntimeError(
-                    f"bwa mem {FIVE_SPM} failed (exit code {proc.returncode}): {reason}"
-                )
-        for path, out_bam in zip(unsorted, (bam1, bam2)):
-            _sort_by_name(path, out_bam, threads)
-    finally:
-        for path in unsorted:
+        with (
+            paired_alignments(reads1, reads2, genome, threads, backend, tmp_dir) as (
+                headers,
+                pairs,
+            ),
+            ps.AlignmentFile(bam1, "wb", header=headers[0], threads=threads) as out1,
+            ps.AlignmentFile(bam2, "wb", header=headers[1], threads=threads) as out2,
+        ):
+            for end1, end2 in pairs:
+                out1.write(end1)
+                out2.write(end2)
+    except BaseException:
+        for path in (bam1, bam2):
             with contextlib.suppress(FileNotFoundError):
                 os.remove(path)
+        raise

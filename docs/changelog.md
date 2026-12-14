@@ -36,6 +36,21 @@ follow [semantic versioning](https://semver.org).
   aligned and shifted), and the section Nucleosomes of its page. The report of
   an MNase run in another mapping mode says to map with `-m 5spm`.
   ([#154](https://github.com/koszullab/hicstuff/pull/154))
+- `hicstuff pipeline --sort-buffer SIZE` sets the memory of each sort of the
+  pairs, 2 GB by default as before: a number and a unit (`8G`), or a
+  percentage of the memory (`50%`), as `sort -S` takes it, checked before the
+  run starts. Pairs that do not fit are sorted in parts, in the temporary
+  directory, then merged. In the API, `full_pipeline(sort_buffer=)`, and
+  `buffer` of `pairs2matrix` and `sort_and_compress_pairs`.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
+- `hicstuff.bwamem.paired_alignments` aligns read pairs with `bwa mem -5SPM`,
+  with the bwa program or pybwa, for a block that reads the primary alignment
+  of each mate, pair by pair, in the order of the FASTQ files.
+  `hicstuff.pipeline.compress_pairs` compresses a pairs file in the BGZF
+  format, as it is. `hicstuff.io.sort_pairs`, `hicstuff.pipeline.filter_pcr_dup`
+  and `hicstuff.filter.filter_events` return the number of pairs they write,
+  and `sort_pairs` takes `sorted_by`, the keys its `#sorted` line names.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 
 ### Changed
 
@@ -61,6 +76,33 @@ follow [semantic versioning](https://semver.org).
   with bowtie2 and bwa. `--min-len` (`-l`) of `hicstuff iteralign`, and
   `min_len`, still set it.
   ([#153](https://github.com/koszullab/hicstuff/pull/153))
+- `hicstuff pipeline -m 5spm` writes the indexed pairs as bwa aligns the
+  reads, with the fragments of their mates: it writes no BAM files, sorts
+  none by read name, and writes no `valid.pairs`, but with `--no-cleanup`,
+  which writes them in the order of the reads (`valid.pairs` says `#sorted:
+  none`). Its outputs, log and report are those of the run before (see
+  Performance).
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
+- In mapping mode 5spm, pybwa (`--aligner-backend python`) stops on mates
+  named differently, and at the end of the shorter FASTQ file, as the bwa
+  program does: it aligned every read of each file, and left the reads
+  without a mate out of the pairs. Both backends warn of a shorter file:
+  "R1.fq.gz has fewer reads than R2.fq.gz: bwa mem leaves out the reads of
+  R2.fq.gz after the last of R1.fq.gz." `hicstuff.bwamem.align_pairs` writes
+  its BAM files in the order of the reads, rather than sorted by read name.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
+- `hicstuff pipeline` sorts its pairs once, by `chr1`, `chr2`, `pos1`, `pos2`,
+  `strand1`, `strand2`, before it filters them, and compresses its last pairs
+  file as it is into the output directory: it sorted them by `chr1`, `pos1`,
+  `chr2`, `pos2` and strands, then sorted the final pairs again. The final
+  pairs file holds the same pairs, in the same order but for pairs at the same
+  positions, which now come by strands, `+` first; the intermediate pairs
+  files say `#sorted: chr1-chr2-pos1-pos2` too (`COORD_SORT_KEYS`, and
+  `FINAL_SORT_KEYS` the keys of the final pairs). With
+  `--no-cleanup`, the last pairs file stays in the temporary directory, as the
+  others do. `sort_pairs` compares strands byte by byte, rather than in
+  dictionary order first, which orders `+` and `-` alike.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 
 ### Fixed
 
@@ -72,6 +114,29 @@ follow [semantic versioning](https://semver.org).
   the command line exits with the same message: "Filtering 3C events (-f)
   needs restriction enzymes: MNase, DNase and chunk sizes cut at no site."
   ([#153](https://github.com/koszullab/hicstuff/pull/153))
+- `hicstuff pipeline -S pairs_idx` from indexed pairs in the output
+  directory, named as the run's final pairs (`out/valid_idx.pairs`), keeps
+  them: the run replaced them with its own pairs, then deleted them.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
+
+### Performance
+
+- `hicstuff pipeline -m 5spm` goes from the reads to the deduplicated pairs
+  in about 40 % less time, bwa included: 89 s rather than 143 s for 2M
+  simulated Micro-C read pairs, on 4 threads, with the bwa program (`-e mnase
+  -D -b 10`; 152 s rather than 209 s for the whole run, with the cool map,
+  zoomified and balanced), and 119 s rather than 184 s with pybwa, for the
+  same pairs (see Changed for their order). The indexed pairs, with their
+  fragments, are written as bwa aligns the reads, by a pass that handles
+  about 300,000 pairs a second on one core, so that bwa sets the pace (bwa
+  alone took 67 s, about 7,500 pairs a second a thread). The fragments of
+  the pairs are found many pairs at a time with numpy, about 4 times faster;
+  PCR duplicates are found by comparing lines, about 6 times faster (lines
+  with fields in quotes are still read with the csv module); `bam2pairs`
+  decompresses the BAM files on `--threads` threads; the pairs are sorted
+  once rather than twice; and the steps count the pairs they write, rather
+  than the run reading the files again.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 
 ## [4.2.0] - 2026-12-11
 

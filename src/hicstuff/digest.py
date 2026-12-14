@@ -7,6 +7,7 @@ sparse matrices.
 """
 
 import csv
+import itertools
 import os
 import re
 
@@ -132,6 +133,209 @@ def write_frag_info(
                 info_contigs.write(current_contig_line)
 
 
+class _Fragments:
+    """The restriction fragments of a genome, numbered genome-wide as
+    write_frag_info numbers them in the fragments list, and the fragment of
+    each position: what find_frag finds, for many positions at once.
+
+    Contigs are numbered in the order of restriction_table, that of the
+    genome, but for those shorter than min_size, which write_frag_info leaves
+    out: code holds the number of each contig, SHORT for those left out.
+
+    Parameters
+    ----------
+    restriction_table : dict
+        The restriction sites of each contig, as get_restriction_table
+        returns them, in the order of the genome.
+    min_size : float
+        The length below which contigs are left out.
+    """
+
+    #: The code of a contig shorter than min_size, and of one the table does not have.
+    SHORT, UNKNOWN = -1, -2
+
+    def __init__(self, restriction_table, min_size=DEFAULT_THRESHOLD_SIZE):
+        #: Contigs that write_frag_info leaves out of the fragments list
+        self.too_short = {
+            chrom for chrom, sites in restriction_table.items() if sites[-1] < int(min_size)
+        }
+        self.code = {}
+        self.names = []
+        starts, offsets, firsts, lasts, lengths, origins = [], [], [], [], [], []
+        offset = n_frags = 0
+        for chrom, sites in restriction_table.items():
+            if chrom in self.too_short:
+                self.code[chrom] = self.SHORT
+                continue
+            sites = np.asarray(sites, dtype=np.int64)
+            self.code[chrom] = len(self.names)
+            self.names.append(chrom)
+            # The starts of the contig's fragments, each contig after the
+            # last: the fragment of a position is the last start before it
+            starts.append(sites[:-1] + offset)
+            offsets.append(offset)
+            firsts.append(n_frags)
+            # Note the "-1" because there are nfrags + 1 sites in rest table
+            n_frags += len(sites) - 1
+            lasts.append(n_frags - 1)
+            lengths.append(sites[-1])
+            origins.append(sites[0])
+            offset += int(sites[-1]) + 1
+        self.starts = np.concatenate(starts) if starts else np.zeros(0, dtype=np.int64)
+        self.offsets = np.array(offsets, dtype=np.int64)
+        self.firsts = np.array(firsts, dtype=np.int64)
+        self.lasts = np.array(lasts, dtype=np.int64)
+        self.lengths = np.array(lengths, dtype=np.int64)
+        self.origins = np.array(origins, dtype=np.int64)
+
+    def codes(self, chroms):
+        """The codes of contigs named in a sequence, UNKNOWN for names the
+        table does not have."""
+        get = self.code.get
+        return np.fromiter((get(chrom, self.UNKNOWN) for chrom in chroms), np.int64, len(chroms))
+
+    def frags(self, codes, positions, chroms):
+        """The fragments of 1-based positions on contigs of codes, none of
+        them SHORT, as find_frag finds them: the fragment of a position is the
+        one it is in, the first of its contig for positions before it, and the
+        last for the end of the contig.
+
+        Parameters
+        ----------
+        codes : numpy.ndarray of int
+            The code of the contig of each position.
+        positions : numpy.ndarray of int
+            The positions, 1-based.
+        chroms : callable
+            The name of the contig of the position at an index, for errors.
+
+        Raises
+        ------
+        KeyError
+            For a contig the table does not have, with its name.
+        ValueError
+            For a position past the end of its contig, as find_frag.
+        """
+        unknown = np.flatnonzero(codes == self.UNKNOWN)
+        if len(unknown):
+            raise KeyError(chroms(unknown[0]))
+        positions = positions - 1
+        if (self.origins[codes] != 0).any():
+            raise ValueError("The first position in the restriction table is not 0.")
+        if (positions > self.lengths[codes]).any():
+            raise ValueError("Read position is larger than last entry in restriction table.")
+        frags = np.searchsorted(self.starts, positions + self.offsets[codes], side="right") - 1
+        return np.clip(frags, self.firsts[codes], self.lasts[codes])
+
+
+#: Pairs that attribute_fragments reads at a time.
+_ATTRIBUTE_CHUNK = 1 << 18
+
+
+def _attribute_lines(lines, fragments, idx_pairs):
+    """Write lines of pairs, of 7 columns separated by single tabs, without
+    quotes, with the fragments of their mates, as attribute_fragments writes
+    them; return the number of pairs discarded because a mate is on a contig
+    shorter than min_size."""
+    rows = [line.split("\t", 5) for line in lines]
+    chroms1 = [row[1] for row in rows]
+    chroms2 = [row[3] for row in rows]
+    codes1, codes2 = fragments.codes(chroms1), fragments.codes(chroms2)
+    kept = (codes1 != fragments.SHORT) & (codes2 != fragments.SHORT)
+    n_short = len(rows) - int(kept.sum())
+    if n_short:
+        index = np.flatnonzero(kept)
+        lines = [lines[i] for i in index]
+        rows = [rows[i] for i in index]
+        chroms1 = [chroms1[i] for i in index]
+        chroms2 = [chroms2[i] for i in index]
+        codes1, codes2 = codes1[index], codes2[index]
+    if not rows:
+        return n_short
+    positions1 = np.array([int(row[2]) for row in rows], dtype=np.int64)
+    frags1 = fragments.frags(codes1, positions1, chroms1.__getitem__)
+    positions2 = np.array([int(row[4]) for row in rows], dtype=np.int64)
+    frags2 = fragments.frags(codes2, positions2, chroms2.__getitem__)
+    # As csv.DictWriter writes them: the fields as they are, which need no
+    # quotes, ending with \r\n
+    contents = [line.removesuffix("\n") for line in lines]
+    idx_pairs.writelines(
+        f"{content}\t{frag1}\t{frag2}\r\n"
+        for content, frag1, frag2 in zip(contents, frags1.tolist(), frags2.tolist())
+    )
+    return n_short
+
+
+def _attribute_rows(pairs, restriction_table, too_short, shift_frags, idx_pairs):
+    """Write the pairs of the lines of an iterable with the fragments of their
+    mates, read and written with the csv module, which handles any line: one
+    with quoted fields, or another number of columns. Return the number of
+    pairs discarded because a mate is on a contig shorter than min_size."""
+    # Define input and output fields
+    pairs_cols = [
+        "readID",
+        "chr1",
+        "pos1",
+        "chr2",
+        "pos2",
+        "strand1",
+        "strand2",
+    ]
+    idx_cols = pairs_cols + ["frag1", "frag2"]
+
+    # Use csv reader / writer to automatically parse columns into a dict
+    pairs_reader = csv.DictReader(pairs, fieldnames=pairs_cols, delimiter="\t")
+    pairs_writer = csv.DictWriter(idx_pairs, fieldnames=idx_cols, delimiter="\t")
+
+    n_short = 0
+    for pair in pairs_reader:
+        chr1, chr2 = pair["chr1"], pair["chr2"]
+        # Contigs left out of the fragments list have no fragment index
+        if chr1 in too_short or chr2 in too_short:
+            n_short += 1
+            continue
+        # Get the 0-based indices of corresponding restriction fragments
+        # Deducing 1 from pair position to get it into 0bp point
+        pair["frag1"] = find_frag(int(pair["pos1"]) - 1, restriction_table[chr1])
+        pair["frag2"] = find_frag(int(pair["pos2"]) - 1, restriction_table[chr2])
+        # Shift fragment indices to make them genome-based instead of
+        # chromosome-based
+        pair["frag1"] += shift_frags[chr1]
+        pair["frag2"] += shift_frags[chr2]
+
+        # Write indexed pairs in the new file
+        pairs_writer.writerow(pair)
+    return n_short
+
+
+def _idx_header(pairs_header, too_short):
+    """The header of the indexed pairs of a pairs file, from its header lines
+    without line breaks (hicstuff.io.get_pairs_header), as attribute_fragments
+    writes it: frag1 and frag2 at the end of its #columns line, and no
+    #chromsize line of the contigs too_short."""
+    lines = []
+    for line in pairs_header:
+        # Add new column names to header
+        if line.startswith("#columns"):
+            line = line.rstrip() + " frag1 frag2"
+        # Contigs left out of the fragments list are left out of the header
+        if line.startswith("#chromsize") and line.split()[1] in too_short:
+            continue
+        lines.append(line + "\n")
+    return lines
+
+
+def _log_short_contig_pairs(n_short, too_short, min_size):
+    """Log the pairs discarded for a mate on a contig shorter than min_size,
+    when there are such contigs (too_short), as attribute_fragments does."""
+    if too_short:
+        logger.info(
+            "%d pairs with a mate on a contig shorter than %d bp were discarded.",
+            n_short,
+            int(min_size),
+        )
+
+
 def attribute_fragments(
     pairs_file, idx_pairs_file, restriction_table, min_size=DEFAULT_THRESHOLD_SIZE
 ):
@@ -174,38 +378,18 @@ def attribute_fragments(
         The number of pairs discarded because a mate is on a contig shorter
         than min_size.
     """
-
-    # NOTE: Bottlenecks here are 1. binary search in find_frag and 2. writerow
-    # 1. could be reduced by searching groups of N frags in parallel and 2. by
-    # writing N frags simultaneously using a single call of writerows.
-
-    # Contigs that write_frag_info leaves out of the fragments list
-    too_short = {chrom for chrom, sites in restriction_table.items() if sites[-1] < int(min_size)}
-
-    # Index of the first fragment of each contig in the fragments list, which
-    # follows the genome, as restriction_table does, without the contigs too
-    # short. The pairs header plays no part: hicstuff writes its #chromsize
-    # lines in that order, but other tools may not, or may not write any.
-    shift_frags = {}
-    n_frags = 0
-    for chrom, sites in restriction_table.items():
-        if chrom not in too_short:
-            shift_frags[chrom] = n_frags
-            # Note the "-1" because there are nfrags + 1 sites in rest table
-            n_frags += len(sites) - 1
+    # The fragments list follows the genome, as restriction_table does,
+    # without the contigs too short. The pairs header plays no part: hicstuff
+    # writes its #chromsize lines in that order, but other tools may not, or
+    # may not write any.
+    fragments = _Fragments(restriction_table, min_size)
+    too_short = fragments.too_short
 
     # Parse and update header section
     pairs_header = hio.get_pairs_header(pairs_file)
     header_size = len(pairs_header)
     with open(idx_pairs_file, "w") as idx_pairs:
-        for line in pairs_header:
-            # Add new column names to header
-            if line.startswith("#columns"):
-                line = line.rstrip() + " frag1 frag2"
-            # Contigs left out of the fragments list are left out of the header
-            if line.startswith("#chromsize") and line.split()[1] in too_short:
-                continue
-            idx_pairs.write(line + "\n")
+        idx_pairs.writelines(_idx_header(pairs_header, too_short))
 
     n_short = 0
     # Attribute pairs to fragments and append them to output file (after header)
@@ -213,47 +397,38 @@ def attribute_fragments(
         # Skip header lines
         for _ in range(header_size):
             next(pairs)
+        # Lines of 7 fields without quotes, as hicstuff writes them, are
+        # split at tabs, many at a time. From the first other line on, the
+        # csv module reads them, as it reads any line: a quoted field may hold
+        # tabs, or even span lines.
+        while lines := list(itertools.islice(pairs, _ATTRIBUTE_CHUNK)):
+            # The first other line; blank lines, which csv.DictReader skips,
+            # are left out
+            odd = next(
+                (
+                    i
+                    for i, line in enumerate(lines)
+                    if line != "\n" and (line.count("\t") != 6 or '"' in line)
+                ),
+                len(lines),
+            )
+            plain = [line for line in lines[:odd] if line != "\n"]
+            n_short += _attribute_lines(plain, fragments, idx_pairs)
+            if odd < len(lines):
+                shift_frags = {
+                    chrom: int(first)
+                    for chrom, first in zip(fragments.names, fragments.firsts.tolist())
+                }
+                n_short += _attribute_rows(
+                    itertools.chain(lines[odd:], pairs),
+                    restriction_table,
+                    too_short,
+                    shift_frags,
+                    idx_pairs,
+                )
+                break
 
-        # Define input and output fields
-        pairs_cols = [
-            "readID",
-            "chr1",
-            "pos1",
-            "chr2",
-            "pos2",
-            "strand1",
-            "strand2",
-        ]
-        idx_cols = pairs_cols + ["frag1", "frag2"]
-
-        # Use csv reader / writer to automatically parse columns into a dict
-        pairs_reader = csv.DictReader(pairs, fieldnames=pairs_cols, delimiter="\t")
-        pairs_writer = csv.DictWriter(idx_pairs, fieldnames=idx_cols, delimiter="\t")
-
-        for pair in pairs_reader:
-            chr1, chr2 = pair["chr1"], pair["chr2"]
-            # Contigs left out of the fragments list have no fragment index
-            if chr1 in too_short or chr2 in too_short:
-                n_short += 1
-                continue
-            # Get the 0-based indices of corresponding restriction fragments
-            # Deducing 1 from pair position to get it into 0bp point
-            pair["frag1"] = find_frag(int(pair["pos1"]) - 1, restriction_table[chr1])
-            pair["frag2"] = find_frag(int(pair["pos2"]) - 1, restriction_table[chr2])
-            # Shift fragment indices to make them genome-based instead of
-            # chromosome-based
-            pair["frag1"] += shift_frags[chr1]
-            pair["frag2"] += shift_frags[chr2]
-
-            # Write indexed pairs in the new file
-            pairs_writer.writerow(pair)
-
-    if too_short:
-        logger.info(
-            "%d pairs with a mate on a contig shorter than %d bp were discarded.",
-            n_short,
-            int(min_size),
-        )
+    _log_short_contig_pairs(n_short, too_short, min_size)
     return n_short
 
 

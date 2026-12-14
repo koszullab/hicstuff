@@ -74,7 +74,8 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 | `-o, --outdir` | the current directory | Output directory. |
 | `-P, --prefix` | none | Name of the output files: `sample.cool`, `sample.frags.tsv`, … |
 | `-T, --tmpdir` | `<outdir>/tmp` | Directory of the temporary files. |
-| `-n, --no-cleanup` | off | Keep the temporary files. |
+| `-n, --no-cleanup` | off | Keep the temporary files. In mapping mode `5spm`, also write the alignments (`for.bam`, `rev.bam`) and the pairs before fragments are assigned (`valid.pairs`), which the run otherwise does not write. |
+| `--sort-buffer` | `2G` | Memory of each sort of the pairs: a number and a unit (`b`, `K`, `M`, `G` or `T`, kibibytes without one), or a percentage of the physical memory (`50%`), as `sort -S` takes it; checked before the run starts. Pairs that do not fit are sorted in parts, written to `--tmpdir`, then merged. |
 | `--nucleosome-shift` | `auto` | Move each mate of an MNase library (Micro-C) towards the dyad of its nucleosome, by strand, as the cool map is built: `auto`, `none`, or a number of bp from 0 to 200 (`0` is `none`). `auto` estimates it from the final pairs of a run with `-e mnase` and `-m 5spm`, logs it and stores it in the map's metadata, and shifts nothing in other runs. A number shifts the pairs of any run in mapping mode `5spm`, whose pairs record the 5' end of each mate, and is refused in the other modes. The pairs files keep the positions as aligned; graal, bg2 and metacool maps are not shifted. See [Micro-C libraries](guides/micro-c.md). |
 | `-p, --plot` | off | Save a plot of each step that has one, in `<outdir>/plots/`. |
 | `-t, --threads` | `1` | Threads, and processes for balancing. |

@@ -7,11 +7,12 @@ import contextlib
 import csv
 import glob
 import gzip
+import io
+import itertools
 import json
 import logging
 import multiprocessing
 import os
-import pathlib
 import re
 import shlex
 import shutil as st
@@ -212,6 +213,20 @@ def _name_order_key(bam):
     return _natural_key
 
 
+#: The columns of an indexed pairs file.
+_IDX_PAIRS_COLUMNS = [
+    "readID",
+    "chr1",
+    "pos1",
+    "chr2",
+    "pos2",
+    "strand1",
+    "strand2",
+    "frag1",
+    "frag2",
+]
+
+
 class _NameOrderError(Exception):
     """A BAM file is not sorted in the read name order it is walked in."""
 
@@ -221,31 +236,31 @@ class _NameSortedBam:
 
     Keeps the current read, its name without ``/1`` or ``/2`` suffix, whether
     it passes ``min_qual``, and, once :meth:`order_key` has computed it, the
-    ``name_key`` of that name followed by ``key_suffix``. ``counts`` tallies
-    the reads read ("total") and those passing ``min_qual`` ("mapped").
+    ``name_key`` of that name followed by ``key_suffix``. ``total`` counts the
+    reads read, and ``mapped`` those passing ``min_qual``.
     """
 
-    def __init__(self, bam, path, name_key, min_qual, counts):
+    def __init__(self, bam, path, name_key, min_qual):
         self.bam = bam
         self.path = path
         self.name_key = name_key
         self.key_suffix = ""
         self.min_qual = min_qual
-        self.counts = counts
+        self.total = self.mapped = 0
         self.last_key = None
         self.advance()
 
     def advance(self):
         """Move to the next read; ``read`` and ``name`` are None at the end."""
-        self.read = next(self.bam, None)
+        read = self.read = next(self.bam, None)
         self.key = None
-        if self.read is None:
+        if read is None:
             self.name, self.passed = None, False
             return
-        self.name = hio.strip_mate_suffix(self.read.query_name)
-        self.passed = self.read.mapping_quality >= self.min_qual
-        self.counts["total"] += 1
-        self.counts["mapped"] += self.passed
+        self.name = hio.strip_mate_suffix(read.query_name)
+        self.passed = passed = read.mapping_quality >= self.min_qual
+        self.total += 1
+        self.mapped += passed
 
     def order_key(self):
         """Sort key of the current read name, which must not come before the
@@ -258,7 +273,111 @@ class _NameSortedBam:
         return self.key
 
 
-def _write_pairs(bam1, bam2, out_pairs, info_contigs, name_key, min_qual, five_prime=False):
+def _pairs_field(text):
+    """A field of a pairs file as csv.writer writes it, with tabs between
+    fields: in quotes, those inside doubled, if it holds a tab, a quote or a
+    line break.
+
+    Examples
+    --------
+    >>> _pairs_field("r1")
+    'r1'
+    >>> _pairs_field('r"1')
+    '"r""1"'
+    """
+    if '"' in text or "\t" in text or "\r" in text or "\n" in text:
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
+#: Pairs written at a time.
+_PAIRS_BATCH = 1 << 16
+
+
+def _pairs_header(info_contigs, sorting="readID", columns=_IDX_PAIRS_COLUMNS[:7]):
+    """The header of a pairs file of the contigs of an info_contigs file, as
+    bam2pairs writes it, with its #sorted and #columns lines."""
+    # Chromosome order will be identical in info_contigs and pair files
+    chroms = pd.read_csv(info_contigs, sep="\t").apply(
+        lambda x: f"#chromsize: {x.contig} {x.length}\n", axis=1
+    )
+    return [
+        "## pairs format v1.0\n",
+        f"#sorted: {sorting}\n",
+        f"#columns: {' '.join(columns)}\n",
+        *chroms.tolist(),
+    ]
+
+
+def _odd_pair_line(name, end1, end2, pos1, pos2):
+    """The line of a pair with a mate placed on no contig, or at no position,
+    as csv.writer writes it: such fields are empty. A pair that has both is
+    compared by position, which raises TypeError for one without."""
+    # Flipping to get upper triangle
+    if (end1.reference_id == end2.reference_id and pos1 > pos2) or (
+        end1.reference_id > end2.reference_id
+    ):
+        end1, end2, pos1, pos2 = end2, end1, pos2, pos1
+    line = io.StringIO()
+    csv.writer(line, delimiter="\t").writerow(
+        [
+            name,
+            end1.reference_name,
+            pos1,
+            end2.reference_name,
+            pos2,
+            "-" if end1.is_reverse else "+",
+            "-" if end2.is_reverse else "+",
+        ]
+    )
+    return line.getvalue()
+
+
+def _pair_line(name, end1, end2, refs1, refs2, five_prime):
+    """The line of a pair of alignments in a pairs file, the mate first in
+    the genome first, as csv.writer writes it: fields separated by tabs, and
+    \r\n at the end.
+
+    Parameters
+    ----------
+    name : str
+        The name of the pair.
+    end1, end2 : pysam.AlignedSegment
+        The alignments of the mates.
+    refs1, refs2 : list of str
+        The contigs of the files of end1 and end2, by reference id, each as
+        _pairs_field writes it.
+    five_prime : bool
+        Whether a mate is at its aligned 5' end, rather than at the leftmost
+        base of its alignment.
+    """
+    rev1, rev2 = end1.is_reverse, end2.is_reverse
+    # 1-based: the aligned 5' end of a reverse-strand mate is the last base
+    # of its alignment, its leftmost base the first one
+    if five_prime:
+        pos1 = end1.reference_end if rev1 else end1.reference_start + 1
+        pos2 = end2.reference_end if rev2 else end2.reference_start + 1
+    else:
+        pos1, pos2 = end1.reference_start + 1, end2.reference_start + 1
+    ref1, ref2 = end1.reference_id, end2.reference_id
+    if ref1 < 0 or ref2 < 0 or pos1 is None or pos2 is None:
+        return _odd_pair_line(name, end1, end2, pos1, pos2)
+    name = _pairs_field(name)
+    # Flipping to get upper triangle
+    if (ref1 == ref2 and pos1 > pos2) or ref1 > ref2:
+        return (
+            f"{name}\t{refs2[ref2]}\t{pos2}\t{refs1[ref1]}\t{pos1}\t"
+            f"{'-' if rev2 else '+'}\t{'-' if rev1 else '+'}\r\n"
+        )
+    return (
+        f"{name}\t{refs1[ref1]}\t{pos1}\t{refs2[ref2]}\t{pos2}\t"
+        f"{'-' if rev1 else '+'}\t{'-' if rev2 else '+'}\r\n"
+    )
+
+
+def _write_pairs(
+    bam1, bam2, out_pairs, info_contigs, name_key, min_qual, five_prime=False, threads=1
+):
     """Write the pairs of two BAM files sorted by read name in the order of
     ``name_key`` (see :func:`bam2pairs`), walking both files together.
 
@@ -270,7 +389,10 @@ def _write_pairs(bam1, bam2, out_pairs, info_contigs, name_key, min_qual, five_p
     Each name compared is checked to come no earlier than the previous one
     compared in the same file: had a read been skipped while its mate was
     still ahead, the mate would break that order when reached, so
-    :class:`_NameOrderError` is raised rather than the pair lost.
+    :class:`_NameOrderError` is raised rather than the pair lost. Files whose
+    mates come in the same order, read by read, such as those of bwa mem
+    -5SPM, are walked without comparing names but for equality. The files are
+    decompressed on threads threads each.
 
     Returns
     -------
@@ -278,62 +400,40 @@ def _write_pairs(bam1, bam2, out_pairs, info_contigs, name_key, min_qual, five_p
         Numbers of reads ("total"), of reads with MAPQ >= min_qual ("mapped")
         and of reads without a mate in the other file ("unmatched").
     """
-    # Generate header lines
-    format_version = "## pairs format v1.0\n"
-    sorting = "#sorted: readID\n"
-    cols = "#columns: readID chr1 pos1 chr2 pos2 strand1 strand2\n"
-    # Chromosome order will be identical in info_contigs and pair files
-    # UP031 Use format specifiers instead of percent format
-    chroms = pd.read_csv(info_contigs, sep="\t").apply(
-        lambda x: f"#chromsize: {x.contig} {x.length}\n", axis=1
-    )
-    counts = {"total": 0, "mapped": 0, "unmatched": 0}
-    with ps.AlignmentFile(bam1, "rb") as file1, ps.AlignmentFile(bam2, "rb") as file2:
-        forward = _NameSortedBam(file1, bam1, name_key, min_qual, counts)
-        reverse = _NameSortedBam(file2, bam2, name_key, min_qual, counts)
+    header = _pairs_header(info_contigs)
+    unmatched = 0
+    with (
+        ps.AlignmentFile(bam1, "rb", threads=threads) as file1,
+        ps.AlignmentFile(bam2, "rb", threads=threads) as file2,
+    ):
+        forward = _NameSortedBam(file1, bam1, name_key, min_qual)
+        reverse = _NameSortedBam(file2, bam2, name_key, min_qual)
         # Compare names as both files sorted them: with a /1 suffix if both
         # files have suffixes, since r1.5/1 comes before r1/1 but r1 before r1.5.
         if all(
             bam.read is not None and bam.read.query_name != bam.name for bam in (forward, reverse)
         ):
             forward.key_suffix = reverse.key_suffix = "/1"
+        # Each file's contigs, as its reads name them, and none for a read
+        # placed on none, at index -1
+        refs1, refs2 = ([*map(_pairs_field, f.references), ""] for f in (file1, file2))
         with open(out_pairs, "w") as pairs:
-            pairs.writelines([format_version, sorting, cols] + chroms.tolist())
-            pairs_writer = csv.writer(pairs, delimiter="\t")
-
-            def position(end):
-                # 1-based: the aligned 5' end of a reverse-strand mate is the
-                # last base of its alignment, its leftmost base the first one
-                if five_prime and end.is_reverse:
-                    return end.reference_end
-                return end.reference_start + 1
-
-            def write_pair(name, end1, end2):
-                pos1, pos2 = position(end1), position(end2)
-                # Flipping to get upper triangle
-                if (
-                    end1.reference_id == end2.reference_id and pos1 > pos2
-                ) or end1.reference_id > end2.reference_id:
-                    end1, end2, pos1, pos2 = end2, end1, pos2, pos1
-                pairs_writer.writerow(
-                    [
-                        name,
-                        end1.reference_name,
-                        pos1,
-                        end2.reference_name,
-                        pos2,
-                        "-" if end1.is_reverse else "+",
-                        "-" if end2.is_reverse else "+",
-                    ]
-                )
-
+            pairs.writelines(header)
+            lines = []
             # Iterate on both BAM simultaneously, skipping reads whose mate is
             # missing from the other file, until both files are exhausted.
             while forward.read is not None or reverse.read is not None:
                 if forward.name == reverse.name:
                     # Keep only pairs where both reads have good quality
                     if forward.passed and reverse.passed:
-                        write_pair(forward.name, forward.read, reverse.read)
+                        lines.append(
+                            _pair_line(
+                                forward.name, forward.read, reverse.read, refs1, refs2, five_prime
+                            )
+                        )
+                        if len(lines) >= _PAIRS_BATCH:
+                            pairs.writelines(lines)
+                            lines = []
                     forward.advance()
                     reverse.advance()
                     continue
@@ -352,20 +452,25 @@ def _write_pairs(bam1, bam2, out_pairs, info_contigs, name_key, min_qual, five_p
                         tied.append(reads)
                     for name, ends1 in tied[0].items():
                         ends2 = tied[1].pop(name, [])
-                        counts["unmatched"] += abs(len(ends1) - len(ends2))
+                        unmatched += abs(len(ends1) - len(ends2))
                         for (end1, passed1), (end2, passed2) in zip(ends1, ends2):
                             if passed1 and passed2:
-                                write_pair(name, end1, end2)
-                    counts["unmatched"] += sum(len(ends) for ends in tied[1].values())
+                                lines.append(_pair_line(name, end1, end2, refs1, refs2, five_prime))
+                    unmatched += sum(len(ends) for ends in tied[1].values())
                     continue
                 # Skip the read that comes first: its mate, if any, would have
                 # come before the other read.
-                counts["unmatched"] += 1
+                unmatched += 1
                 if key2 is None or (key1 is not None and key1 < key2):
                     forward.advance()
                 else:
                     reverse.advance()
-    return counts
+            pairs.writelines(lines)
+    return {
+        "total": forward.total + reverse.total,
+        "mapped": forward.mapped + reverse.mapped,
+        "unmatched": unmatched,
+    }
 
 
 def bam2pairs(
@@ -403,7 +508,7 @@ def bam2pairs(
         Directory in which to sort BAM files that are in neither read name
         order. Defaults to the directory of out_pairs.
     threads : int
-        Number of threads to sort them with.
+        Number of threads to decompress each file with, and to sort them with.
     five_prime : bool
         Whether each mate's position is its aligned 5' end, the first base of
         the read that aligns, at the end of the sequenced molecule, as
@@ -419,7 +524,7 @@ def bam2pairs(
     for name_key in (declared, str if declared is _natural_key else _natural_key):
         try:
             counts = _write_pairs(
-                bam1, bam2, out_pairs, info_contigs, name_key, min_qual, five_prime
+                bam1, bam2, out_pairs, info_contigs, name_key, min_qual, five_prime, threads
             )
             break
         except _NameOrderError as err:
@@ -442,7 +547,7 @@ def bam2pairs(
             for bam, sorted_bam in zip((bam1, bam2), sorted_bams):
                 ps.sort("-n", "-@", str(threads), "-o", sorted_bam, bam)
             counts = _write_pairs(
-                *sorted_bams, out_pairs, info_contigs, _natural_key, min_qual, five_prime
+                *sorted_bams, out_pairs, info_contigs, _natural_key, min_qual, five_prime, threads
             )
         except _NameOrderError as still_unsorted:
             os.remove(out_pairs)
@@ -456,9 +561,202 @@ def bam2pairs(
             st.rmtree(sort_dir)
     if counts["unmatched"] > 0:
         logger.warning("%d reads were only present in one BAM file.", counts["unmatched"])
+    _log_mapped(counts, min_qual)
+
+
+def _log_mapped(counts, min_qual):
+    """Log the reads (single ends) of MAPQ min_qual or more ("mapped") among
+    the reads ("total"), as hicstuff stats reads it."""
     logger.info(
         f"{100 * round(counts['mapped'] / counts['total'], 2):.2f}% reads (single ends) mapped with Q >= {min_qual} ({counts['mapped']}/{counts['total']})"
     )
+
+
+def _five_spm_pairs(
+    alignments,
+    headers,
+    out_pairs_idx,
+    info_contigs,
+    restriction_table,
+    min_size=0,
+    min_qual=30,
+    bams=None,
+    out_pairs=None,
+    threads=1,
+):
+    """Write the indexed pairs of read pairs aligned with bwa mem -5SPM, each
+    mate at its aligned 5' end, as they are aligned: the pairs that bam2pairs
+    and attribute_fragments write from the BAM files of the alignments, in
+    another order, which sort_pairs sorts into the same file. Pairs with a
+    mate of MAPQ below min_qual, or on a contig shorter than min_size, are
+    left out.
+
+    Parameters
+    ----------
+    alignments : iterator of tuple
+        The primary alignments of the mates of each pair, the first mate's
+        first (pysam.AlignedSegment), from hicstuff.bwamem.paired_alignments.
+    headers : tuple of pysam.AlignmentHeader
+        The SAM headers of the alignments of each mate.
+    out_pairs_idx : str
+        The indexed pairs file to write, unsorted.
+    info_contigs : str
+        The info contigs file of the genome, for the header.
+    restriction_table : dict
+        The restriction table of each contig of the genome, in its order (see
+        hicstuff.digest.attribute_fragments).
+    min_size : int
+        Contigs shorter than min_size have no fragment.
+    min_qual : int
+        The mapping quality of each mate of a pair kept.
+    bams : tuple of str or None
+        The BAM files to write the alignments of each mate to, in their
+        order, as hicstuff.bwamem.align_pairs writes them. None writes none.
+    out_pairs : str or None
+        The pairs file to write the pairs to, without fragments, as bam2pairs
+        writes them (those on contigs shorter than min_size too), in the order
+        of the alignments. None writes none.
+    threads : int
+        Threads compressing each BAM file.
+
+    Returns
+    -------
+    dict
+        Numbers of reads ("total"), of reads with MAPQ >= min_qual ("mapped"),
+        and of pairs with a mate on a contig shorter than min_size ("short"),
+        and the set of those contigs ("too_short").
+    """
+    fragments = hcd._Fragments(restriction_table, min_size)
+    shift_frags = {
+        chrom: int(first) for chrom, first in zip(fragments.names, fragments.firsts.tolist())
+    }
+    refs = list(headers[0].references)
+    # The contigs as a pairs file names them, and none for a mate placed on
+    # none, at index -1; whether that name needs no quotes; and the code of
+    # each contig in the fragments
+    fields = [*map(_pairs_field, refs), ""]
+    plain = [field == ref for field, ref in zip(fields, refs)] + [False]
+    codes = np.array([*fragments.codes(refs), fragments.UNKNOWN], dtype=np.int64)
+    # In the order of the alignments, sorted by nothing
+    header = _pairs_header(info_contigs, "none")
+    n_pairs = mapped = n_short = 0
+    # The pairs kept, of 7 columns, and the reference id and position of each
+    # mate, attributed to their fragments _PAIRS_BATCH at a time
+    lines, tids1, positions1, tids2, positions2 = [], [], [], [], []
+    with contextlib.ExitStack() as stack:
+        idx_pairs = stack.enter_context(open(out_pairs_idx, "w"))
+        idx_pairs.writelines(
+            hcd._idx_header([line.rstrip() for line in header], fragments.too_short)
+        )
+        pairs = None
+        if out_pairs is not None:
+            pairs = stack.enter_context(open(out_pairs, "w"))
+            pairs.writelines(header)
+        outs = ()
+        if bams is not None:
+            outs = [
+                stack.enter_context(ps.AlignmentFile(bam, "wb", header=sam_header, threads=threads))
+                for bam, sam_header in zip(bams, headers)
+            ]
+
+        def attribute():
+            nonlocal n_short
+            if pairs is not None:
+                pairs.writelines(f"{line}\r\n" for line in lines)
+            batch_tids1, batch_tids2 = np.array(tids1), np.array(tids2)
+            codes1, codes2 = codes[batch_tids1], codes[batch_tids2]
+            batch_positions1, batch_positions2 = np.array(positions1), np.array(positions2)
+            batch = lines
+            kept = (codes1 != fragments.SHORT) & (codes2 != fragments.SHORT)
+            if not kept.all():
+                index = np.flatnonzero(kept)
+                n_short += len(batch) - len(index)
+                batch = [batch[i] for i in index]
+                batch_tids1, batch_tids2 = batch_tids1[index], batch_tids2[index]
+                codes1, codes2 = codes1[index], codes2[index]
+                batch_positions1, batch_positions2 = (
+                    batch_positions1[index],
+                    batch_positions2[index],
+                )
+            frags1 = fragments.frags(codes1, batch_positions1, lambda i: refs[batch_tids1[i]])
+            frags2 = fragments.frags(codes2, batch_positions2, lambda i: refs[batch_tids2[i]])
+            idx_pairs.writelines(
+                f"{line}\t{frag1}\t{frag2}\r\n"
+                for line, frag1, frag2 in zip(batch, frags1.tolist(), frags2.tolist())
+            )
+            for batch_list in (lines, tids1, positions1, tids2, positions2):
+                batch_list.clear()
+
+        for end1, end2 in alignments:
+            if outs:
+                outs[0].write(end1)
+                outs[1].write(end2)
+            n_pairs += 1
+            passed1 = end1.mapping_quality >= min_qual
+            passed2 = end2.mapping_quality >= min_qual
+            mapped += passed1 + passed2
+            if not (passed1 and passed2):
+                continue
+            name = hio.strip_mate_suffix(end1.query_name)
+            ref1, ref2 = end1.reference_id, end2.reference_id
+            rev1, rev2 = end1.is_reverse, end2.is_reverse
+            pos1 = end1.reference_end if rev1 else end1.reference_start + 1
+            pos2 = end2.reference_end if rev2 else end2.reference_start + 1
+            if (
+                ref1 < 0
+                or ref2 < 0
+                or pos1 is None
+                or pos2 is None
+                or not (plain[ref1] and plain[ref2])
+                or _pairs_field(name) is not name
+            ):
+                # A mate placed nowhere, or a field in quotes: the line of
+                # bam2pairs, read and attributed as attribute_fragments reads
+                # any line
+                line = _pair_line(name, end1, end2, fields, fields, five_prime=True)
+                if pairs is not None:
+                    if lines:
+                        attribute()
+                    pairs.write(line)
+                n_short += hcd._attribute_rows(
+                    io.StringIO(line, newline=None),
+                    restriction_table,
+                    fragments.too_short,
+                    shift_frags,
+                    idx_pairs,
+                )
+                continue
+            # Flipping to get upper triangle
+            if (ref1 == ref2 and pos1 > pos2) or ref1 > ref2:
+                ref1, ref2, pos1, pos2, rev1, rev2 = ref2, ref1, pos2, pos1, rev2, rev1
+            lines.append(
+                f"{name}\t{fields[ref1]}\t{pos1}\t{fields[ref2]}\t{pos2}\t"
+                f"{'-' if rev1 else '+'}\t{'-' if rev2 else '+'}"
+            )
+            tids1.append(ref1)
+            positions1.append(pos1)
+            tids2.append(ref2)
+            positions2.append(pos2)
+            if len(lines) >= _PAIRS_BATCH:
+                attribute()
+        if lines:
+            attribute()
+    return {
+        "total": 2 * n_pairs,
+        "mapped": mapped,
+        "short": n_short,
+        "too_short": fragments.too_short,
+    }
+
+
+def _restriction_table(fasta, enzyme, circular=False):
+    """The restriction table of each contig of a fasta file, plain or
+    compressed, in its order (see hicstuff.digest.get_restriction_table)."""
+    with hio.read_compressed(fasta) as handle:
+        return {
+            record.id: hcd.get_restriction_table(record.seq, enzyme, circular=circular)
+            for record in SeqIO.parse(handle, "fasta")
+        }
 
 
 def generate_log_header(log_path, input1, input2, genome, enzyme, aligner=None, cmd=None):
@@ -480,11 +778,15 @@ def generate_log_header(log_path, input1, input2, genome, enzyme, aligner=None, 
     hcl.set_file_handler(log_path, formatter=hcl.logfile_formatter)
 
 
-#: Keys of the coordinate sort that comes before PCR duplicate removal. The
-#: strands are keys too: filter_pcr_dup compares each pair with the previous
-#: one only, so a pair at the same positions on other strands must not sort
-#: between two duplicates.
-COORD_SORT_KEYS = ["chr1", "pos1", "chr2", "pos2", "strand1", "strand2"]
+#: Keys of the coordinate sort of a run's pairs, which comes before PCR
+#: duplicate removal, in the order of the final pairs file (FINAL_SORT_KEYS),
+#: which is then compressed as it is. The strands are keys too: filter_pcr_dup
+#: compares each pair with the previous one only, so a pair at the same
+#: positions on other strands must not sort between two duplicates.
+COORD_SORT_KEYS = ["chr1", "chr2", "pos1", "pos2", "strand1", "strand2"]
+#: The order of a final pairs file, the standard order of pairs files, which
+#: its #sorted line names.
+FINAL_SORT_KEYS = ["chr1", "chr2", "pos1", "pos2"]
 
 # The formats of the contact matrix, and none for no matrix.
 MATRIX_FORMATS = ("graal", "bg2", "cool", "metacool", "none")
@@ -853,17 +1155,49 @@ class DefaultMatrixError(ValueError):
         )
 
 
+def _filter_pcr_dup_rows(pairs, filtered, prev):
+    """Copy the pairs of the lines of an iterable that do not repeat the
+    coordinates of the pair kept before them, read and written with the csv
+    module, which handles any line: one with quoted fields, or another number
+    of columns. prev holds the coordinates of the pair kept last, as a dict of
+    the columns but readID, or None. Return the numbers of pairs read and of
+    pairs filtered out."""
+    # Columns used for comparison of coordinates
+    coord_cols = [col for col in _IDX_PAIRS_COLUMNS if col != "readID"]
+    pair_reader = csv.DictReader(pairs, delimiter="\t", fieldnames=_IDX_PAIRS_COLUMNS)
+    filt_writer = csv.DictWriter(filtered, delimiter="\t", fieldnames=_IDX_PAIRS_COLUMNS)
+    reads_count = filter_count = 0
+    for pair in pair_reader:
+        reads_count += 1
+        # If coordinates are the same as before, skip pair
+        if prev is not None and all(pair[col] == prev[col] for col in coord_cols):
+            filter_count += 1
+            continue
+        # Else write pair and store new coordinates as previous
+        filt_writer.writerow(pair)
+        prev = pair
+    return reads_count, filter_count
+
+
 def filter_pcr_dup(pairs_idx_file, filtered_file):
     """
     Filter out PCR duplicates from a pairs file sorted by COORD_SORT_KEYS,
     using overrrepresented exact coordinates. If multiple fragments have two
-    reads with the exact same coordinates, only one of those fragments is kept.
+    reads with the exact same coordinates, only one of those fragments is kept:
+    the first in the file. A pair is a duplicate of the pair before it when
+    every column but readID is the same.
+
     Parameters
     ----------
     pairs_idx_file : str
         Path to an indexed pairs file containing the Hi-C reads.
     filtered_file : str
         Path to the output pairs file after removing duplicates.
+
+    Returns
+    -------
+    int
+        The number of pairs kept.
     """
     # Keep count of how many reads are filtered
     filter_count = 0
@@ -876,47 +1210,74 @@ def filter_pcr_dup(pairs_idx_file, filtered_file):
             filtered.write(head_line + "\n")
             next(pairs)
 
-        # Use csv methods to easily access columns
-        paircols = [
-            "readID",
-            "chr1",
-            "pos1",
-            "chr2",
-            "pos2",
-            "strand1",
-            "strand2",
-            "frag1",
-            "frag2",
-        ]
-        # Columns used for comparison of coordinates
-        coord_cols = [col for col in paircols if col != "readID"]
-        pair_reader = csv.DictReader(pairs, delimiter="\t", fieldnames=paircols)
-        filt_writer = csv.DictWriter(filtered, delimiter="\t", fieldnames=paircols)
-
-        # Initialise a variable to store coordinates of reads in previous pair
-        prev = {k: 0 for k in paircols}
-        for pair in pair_reader:
+        # Lines of 9 fields without quotes, as hicstuff writes them, are
+        # compared as text: all but their read names. From the first other
+        # line on, the csv module reads them, as it reads any line: a quoted
+        # field may hold tabs, or even span lines. Lines are written as
+        # csv.DictWriter writes them, ending with \r\n.
+        prev = None
+        kept = []
+        for line in pairs:
+            if line == "\n":
+                # A blank line, which csv.DictReader skips
+                continue
+            if line.count("\t") != 8 or '"' in line:
+                filtered.writelines(kept)
+                kept = []
+                if prev is not None:
+                    prev = dict(zip(_IDX_PAIRS_COLUMNS[1:], prev[1:].split("\t")))
+                n_read, n_filtered = _filter_pcr_dup_rows(
+                    itertools.chain([line], pairs), filtered, prev
+                )
+                reads_count += n_read
+                filter_count += n_filtered
+                break
             reads_count += 1
-            # If coordinates are the same as before, skip pair
-            if all(pair[pair_var] == prev[pair_var] for pair_var in coord_cols):
+            line = line.removesuffix("\n")
+            coords = line[line.index("\t") :]
+            if coords == prev:
                 filter_count += 1
                 continue
-            # Else write pair and store new coordinates as previous
-            else:
-                filt_writer.writerow(pair)
-                prev = pair
+            prev = coords
+            kept.append(line + "\r\n")
+            if len(kept) >= _PAIRS_BATCH:
+                filtered.writelines(kept)
+                kept = []
+        filtered.writelines(kept)
         logger.info(
             f"{100 * round(filter_count / reads_count, 3):.1f}% PCR duplicates have been filtered out ({filter_count}/{reads_count} pairs)"
         )
         logger.info(f"{reads_count - filter_count} pairs remaining after removing PCR duplicates")
+    return reads_count - filter_count
 
 
-def sort_and_compress_pairs(pairs_file, out_file, tmp_dir=None, threads=1):
+def compress_pairs(pairs_file, out_file, threads=1):
+    """
+    Compress a pairs file in the BGZF format, so that pairix can index it
+    once it is sorted by chr1, chr2, pos1, pos2: with bgzip, on several
+    threads, if it is installed, otherwise with pysam, on one thread.
+
+    Parameters
+    ----------
+    pairs_file : str
+        Path to the input, uncompressed pairs file.
+    out_file : str
+        Path to the output compressed pairs file.
+    threads : int
+        Number of threads used for bgzip compression.
+    """
+    if which("bgzip") is not None:
+        with open(out_file, "wb") as out:
+            sp.run(["bgzip", "-c", "-@", str(threads), pairs_file], stdout=out, check=True)
+    else:
+        ps.tabix_compress(pairs_file, out_file, force=True)
+
+
+def sort_and_compress_pairs(pairs_file, out_file, tmp_dir=None, threads=1, buffer="2G"):
     """
     Sort a pairs file by chr1, chr2, pos1, pos2 (the standard order for
     pairs files) and compress it in the BGZF format, so that pairix can index
-    it: with bgzip, on several threads, if it is installed, otherwise with
-    pysam, on one thread.
+    it (see compress_pairs).
 
     Parameters
     ----------
@@ -928,21 +1289,20 @@ def sort_and_compress_pairs(pairs_file, out_file, tmp_dir=None, threads=1):
         Directory where temporary files will be created.
     threads : int
         Number of threads used for sorting and bgzip compression.
+    buffer : str
+        The memory of the sort (see hicstuff.io.sort_pairs).
     """
     sorted_tmp = out_file + ".tmp"
     hio.sort_pairs(
         pairs_file,
         sorted_tmp,
-        keys=["chr1", "chr2", "pos1", "pos2"],
+        keys=FINAL_SORT_KEYS,
         tmp_dir=tmp_dir,
         threads=threads,
+        buffer=buffer,
     )
     try:
-        if which("bgzip") is not None:
-            with open(out_file, "wb") as out:
-                sp.run(["bgzip", "-c", "-@", str(threads), sorted_tmp], stdout=out, check=True)
-        else:
-            ps.tabix_compress(sorted_tmp, out_file, force=True)
+        compress_pairs(sorted_tmp, out_file, threads)
     finally:
         os.remove(sorted_tmp)
 
@@ -1647,7 +2007,9 @@ def balance(cool_file, balancing_args, threads=1):
     return balanced
 
 
-def pairs2matrix(pairs_file, mat_file, fragments_file, mat_fmt="graal", threads=1, tmp_dir=None):
+def pairs2matrix(
+    pairs_file, mat_file, fragments_file, mat_fmt="graal", threads=1, tmp_dir=None, buffer="2G"
+):
     """Generate the matrix by counting the number of occurences of each
     combination of restriction fragments in a pairs file.
 
@@ -1666,6 +2028,8 @@ def pairs2matrix(pairs_file, mat_file, fragments_file, mat_fmt="graal", threads=
         Number of threads to use in parallel.
     tmp_dir : str
         Temporary directory for sorting files. If None given, will use the system default.
+    buffer : str
+        The memory of the sort (see hicstuff.io.sort_pairs).
     """
     # Number of fragments is N lines in frag list - 1 for the header
     n_frags = sum(1 for line in open(fragments_file)) - 1
@@ -1702,6 +2066,7 @@ def pairs2matrix(pairs_file, mat_file, fragments_file, mat_fmt="graal", threads=
         keys=["frag1", "frag2"],
         threads=threads,
         tmp_dir=tmp_dir,
+        buffer=buffer,
     )
     header_size = len(hio.get_pairs_header(pre_mat_file))
     with open(pre_mat_file) as pairs, open(mat_file, "w") as mat:
@@ -2045,6 +2410,7 @@ def full_pipeline(
     report=True,
     sequences=True,
     nucleosome_shift="auto",
+    sort_buffer="2G",
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -2224,6 +2590,12 @@ def full_pipeline(
         (nucleosome_shift_bp, nucleosome_shift_source and
         nucleosome_fragment_length_bp). The pairs files keep the positions as
         aligned, and graal, bg2 and metacool matrices are not shifted.
+    sort_buffer : str
+        The memory of each sort of the pairs: a number and a unit (b, K, M, G
+        or T, kibibytes by default), or a percentage of the physical memory
+        (50%), as sort -S takes it (see hicstuff.io.sort_pairs). Pairs that do
+        not fit are sorted in parts, written to tmp_dir, then merged. Checked
+        before the run writes anything.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -2295,6 +2667,13 @@ def full_pipeline(
         msg = hmn.shift_needs_five_prime(nucleosome_shift)
         logger.error(msg)
         raise ValueError(msg)
+    # The sorts of the pairs come after the alignment: their memory is checked
+    # now
+    try:
+        hio._sort_buffer_bytes(sort_buffer)
+    except ValueError as err:
+        logger.error(str(err))
+        raise
     # mnase and dnase, in any case, cut the genome into chunks: the log's
     # header names the nuclease, the line after it the chunks
     nuclease = None
@@ -2735,10 +3114,10 @@ def full_pipeline(
             logger.info("Aligning with %s.", hbm.describe(backend, five_spm=mapping == "5spm"))
             index = hbm.load_index(fasta if index is None else index, genome_dir)
         if mapping == "5spm":
+            # Aligned below, once the fragments are known: the indexed pairs
+            # are written as bwa aligns the reads, without BAM files but with
+            # -n (no_cleanup)
             logger.info("Now mapping R1 and R2 reads with bwa mem -5SPM...")
-            hbm.align_pairs(
-                reads1, reads2, index, bam1, bam2, threads=threads, backend=backend, tmp_dir=tmp_dir
-            )
         else:
             logger.info("Now separately mapping R1 and R2 reads...")
             for reads, bam in ((reads1, bam1), (reads2, bam2)):
@@ -2759,6 +3138,11 @@ def full_pipeline(
     if re.search(",", enzyme):
         enzyme = enzyme.split(",")
 
+    # Mapping mode 5spm aligns the reads into indexed pairs
+    five_spm = start_stage == 0 and mapping == "5spm"
+    # Pairs with a mate on a contig shorter than min_size, which has no
+    # fragment in the fragments list
+    small_contig_pairs = 0
     # Starting from bam files
     if start_stage <= 1:
         # Check number of reads in both fastqs
@@ -2782,33 +3166,52 @@ def full_pipeline(
             output_frags=fragments_list,
         )
 
+        if five_spm:
+            # The indexed pairs of the mates' aligned 5' ends, as bam2pairs
+            # and attribute_fragments write them from the alignments, which
+            # are written to BAM files, and the pairs to a pairs file, with
+            # -n (no_cleanup) alone
+            with hbm.paired_alignments(
+                reads1, reads2, index, threads=threads, backend=backend, tmp_dir=tmp_dir
+            ) as (headers, alignments):
+                counts = _five_spm_pairs(
+                    alignments,
+                    headers,
+                    pairs_idx,
+                    info_contigs,
+                    _restriction_table(fasta, enzyme, circular),
+                    min_size=min_size,
+                    min_qual=min_qual,
+                    bams=(bam1, bam2) if no_cleanup else None,
+                    out_pairs=pairs if no_cleanup else None,
+                    threads=threads,
+                )
+
         # Log fragment size distribution
         hcd.frag_len(frags_file_name=fragments_list, plot=plot, fig_path=frag_plot)
 
-        # Make pairs file (readID, chr1, chr2, pos1, pos2, strand1, strand2).
-        # Mode 5spm records the mates' aligned 5' ends.
-        bam2pairs(
-            bam1,
-            bam2,
-            pairs,
-            info_contigs,
-            min_qual=min_qual,
-            tmp_dir=tmp_dir,
-            threads=threads,
-            five_prime=mapping == "5spm",
-        )
-
-    # Pairs with a mate on a contig shorter than min_size, which has no
-    # fragment in the fragments list
-    small_contig_pairs = 0
-    # Starting from pairs file
-    if start_stage <= 2:
-        restrict_table = {}
-        for record in SeqIO.parse(hio.read_compressed(fasta), "fasta"):
-            # Get chromosome restriction table
-            restrict_table[record.id] = hcd.get_restriction_table(
-                record.seq, enzyme, circular=circular
+        if five_spm:
+            # What bam2pairs, then attribute_fragments log
+            _log_mapped(counts, min_qual)
+            small_contig_pairs = counts["short"]
+            hcd._log_short_contig_pairs(small_contig_pairs, counts["too_short"], min_size)
+        else:
+            # Make pairs file (readID, chr1, chr2, pos1, pos2, strand1,
+            # strand2). Mode 5spm records the mates' aligned 5' ends.
+            bam2pairs(
+                bam1,
+                bam2,
+                pairs,
+                info_contigs,
+                min_qual=min_qual,
+                tmp_dir=tmp_dir,
+                threads=threads,
+                five_prime=mapping == "5spm",
             )
+
+    # Starting from pairs file
+    if start_stage <= 2 and not five_spm:
+        restrict_table = _restriction_table(fasta, enzyme, circular)
 
         # Add fragment index to pairs (readID, chr1, pos1, chr2,
         # pos2, strand1, strand2, frag1, frag2), without the pairs on contigs
@@ -2818,26 +3221,23 @@ def full_pipeline(
         )
 
     # Sort pairs file by coordinates (and strands, for PCR duplicate removal)
-    # for next steps: the indexed pairs given, from start stage pairs_idx, are
-    # sorted into the run's own file, never in place (they were, which
-    # replaced a compressed input with plain text under its name).
-    hio.sort_pairs(
+    # for next steps, in the order of the final pairs file, which is then
+    # compressed as it is: the indexed pairs given, from start stage
+    # pairs_idx, are sorted into the run's own file, never in place (they
+    # were, which replaced a compressed input with plain text under its name).
+    n_pairs = hio.sort_pairs(
         input1 if start_stage == 3 else pairs_idx,
         pairs_idx + ".sorted",
         keys=COORD_SORT_KEYS,
         threads=threads,
         tmp_dir=tmp_dir,
+        buffer=sort_buffer,
+        sorted_by=FINAL_SORT_KEYS,
     )
     os.rename(pairs_idx + ".sorted", pairs_idx)
 
     # Count total pairs, including those discarded on small contigs
-    tot_pairs = small_contig_pairs
-    with open(pairs_idx) as file:
-        for line in file:
-            if line.startswith("#"):
-                continue
-            else:
-                tot_pairs += 1
+    tot_pairs = small_contig_pairs + n_pairs
     if nreads_input1 != 0:
         logger.info(
             f"{tot_pairs} pairs successfully mapped ({round(100 * tot_pairs / (nreads_input1), 2)}%)"
@@ -2850,7 +3250,7 @@ def full_pipeline(
         uncut_thr, loop_thr = hcf.get_thresholds(
             pairs_idx, plot_events=plot, fig_path=dist_plot, prefix=prefix
         )
-        hcf.filter_events(
+        n_pairs = hcf.filter_events(
             pairs_idx,
             pairs_filtered,
             uncut_thr,
@@ -2901,23 +3301,16 @@ def full_pipeline(
 
     # Filter out PCR duplicates if requested
     if pcr_duplicates:
-        filter_pcr_dup(use_pairs, pairs_pcr)
+        n_pairs = filter_pcr_dup(use_pairs, pairs_pcr)
         use_pairs = pairs_pcr
 
     # Build matrix from pairs.
     if mat_fmt in ("cool", "metacool"):
         # Log which pairs file is being used and how many pairs are listed
-        pairs_count = 0
-        with open(use_pairs) as file:
-            for line in file:
-                if line.startswith("#"):
-                    continue
-                else:
-                    pairs_count += 1
         logger.info(
             "Generating matrix from pairs file %s (%d pairs in the file) ",
             use_pairs,
-            pairs_count,
+            n_pairs,
         )
 
     # The nucleosome shift: given, or, auto, estimated from the final pairs of
@@ -2998,6 +3391,7 @@ def full_pipeline(
             mat_fmt=mat_fmt,
             threads=threads,
             tmp_dir=tmp_dir,
+            buffer=sort_buffer,
         )
 
     # Get stats on the pipeline
@@ -3009,29 +3403,10 @@ def full_pipeline(
         logger.warning("IndexError. Stats not compiled.")
         pass
 
-    # Move final pairs file to main dir.
-    p = pathlib.Path(use_pairs).absolute()
-    out_dir_abs = pathlib.Path(out_dir).absolute()
-    pairsf = out_dir_abs / p.name
-    # The final pairs are the input file itself when it is the run's own
-    # pairs_idx file (tmp_dir/valid_idx.pairs, from a run before): it must be
-    # neither moved nor deleted.
-    is_input = p == pathlib.Path(input1).absolute()
-    # The file may already be in out_dir, even when named through another
-    # path (tmp_dir == out_dir, a symbolic link to out_dir).
-    in_out_dir = pairsf.exists() and os.path.samefile(p, pairsf)
-    # Only rename (move) a temporary file; otherwise copy, unless the file
-    # is already in out_dir.
-    if not in_out_dir:
-        if p.parent == out_dir_abs / "tmp" and not is_input:
-            p.rename(pairsf)
-        else:
-            st.copy2(str(p), str(pairsf))
-
-    # Sort and compress final pairs file
-    sort_and_compress_pairs(str(pairsf), str(pairsf) + ".gz", tmp_dir=tmp_dir, threads=threads)
-    if not (is_input and in_out_dir):
-        os.remove(pairsf)
+    # The final pairs file, compressed into out_dir: it is sorted already.
+    # The uncompressed file is left where it is, a temporary file, which -n
+    # (no_cleanup) keeps.
+    compress_pairs(use_pairs, join(out_dir, os.path.basename(use_pairs) + ".gz"), threads)
 
     # Clean temporary files
     if not no_cleanup:

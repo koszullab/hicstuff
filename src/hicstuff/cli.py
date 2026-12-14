@@ -107,6 +107,7 @@ click.rich_click.OPTION_GROUPS = {
                 "--start-stage",
                 "--tmpdir",
                 "--skip-count",
+                "--sort-buffer",
                 "--help",
             ],
         },
@@ -1016,6 +1017,20 @@ class _NucleosomeShift(click.ParamType):
             self.fail(str(err), param, ctx)
 
 
+class _SortBuffer(click.ParamType):
+    """The --sort-buffer of the pipeline: a size as sort -S takes it (see
+    hicstuff.io.sort_pairs)."""
+
+    name = "sort_buffer"
+
+    def convert(self, value, param, ctx):
+        try:
+            hio._sort_buffer_bytes(value)
+        except ValueError as err:
+            self.fail(str(err), param, ctx)
+        return value
+
+
 @cli.command("pipeline")
 @click.argument("inputs", nargs=-1, required=True, metavar="INPUT1... [INPUT2...]")
 @click.option(
@@ -1215,6 +1230,16 @@ class _NucleosomeShift(click.ParamType):
     default=False,
     help="Skip the read-count check on input FASTQ files.",
 )
+@click.option(
+    "--sort-buffer",
+    default="2G",
+    show_default=True,
+    type=_SortBuffer(),
+    metavar="SIZE",
+    help="Memory of each sort of the pairs: a number and a unit (K, M, G, T), or a percentage "
+    "of the memory (50%), as sort -S takes it. Pairs that do not fit are sorted in parts, in "
+    "the temporary directory, then merged.",
+)
 def pipeline(
     inputs,
     genome,
@@ -1248,6 +1273,7 @@ def pipeline(
     skip_count,
     aligner_backend,
     nucleosome_shift,
+    sort_buffer,
 ):
     """Run the full Hi-C pipeline from FASTQ to contact matrix, or to pairs with -M none.
 
@@ -1368,6 +1394,7 @@ def pipeline(
             cmd=_command_line(),
             sequences=not no_sequences,
             nucleosome_shift=nucleosome_shift,
+            sort_buffer=sort_buffer,
         )
     except hpi.DefaultMatrixError as error:
         # Found once the genome is read: the default matrix, metacool from
