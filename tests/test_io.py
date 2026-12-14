@@ -3,6 +3,7 @@
 import bz2
 import filecmp
 import gzip
+import io
 import logging
 import os
 import random
@@ -251,11 +252,54 @@ def test_sort_pairs_by_strand(tmp_path, key):
 
 
 def test_sort_pairs_unknown_key(tmp_path):
-    """An unknown sort key is refused before the output is created."""
+    """An unknown sort key is refused before the output is created, also one
+    the #sorted line is to name."""
     out = tmp_path / "sorted.pairs"
     with pytest.raises(ValueError, match="chrom1"):
         hio.sort_pairs(PAIRS_FILE, str(out), keys=["chrom1", "pos1"])
+    with pytest.raises(ValueError, match="chrom2"):
+        hio.sort_pairs(PAIRS_FILE, str(out), keys=["chr1"], sorted_by=["chr1", "chrom2"])
     assert not out.exists()
+
+
+@pytest.mark.parametrize("implementation", ["sort", "python"])
+def test_sort_pairs_returns_the_number_of_pairs(implementation, tmp_path, hide_tools):
+    """sort_pairs returns the number of pairs it sorts: lines starting with #
+    are left out, amid the pairs too, and a last line without newline counts.
+    The #sorted line names the keys sorted_by, the first of keys."""
+    if implementation == "sort" and not _gnu_sort():
+        pytest.skip("GNU sort is not installed")
+    if implementation == "python":
+        hide_tools("sort")
+    unsorted = tmp_path / "unsorted.pairs"
+    header, data = _write_shuffled_pairs(unsorted)
+    lines = header + data[:10] + ["#a comment"] + data[10:]
+    unsorted.write_text("\n".join(lines))
+    out = tmp_path / "sorted.pairs"
+    keys = ["chr1", "chr2", "pos1", "pos2", "strand1", "strand2"]
+    assert hio.sort_pairs(str(unsorted), str(out), keys=keys, sorted_by=PAIRS_SORT_KEYS) == len(
+        data
+    )
+    lines = out.read_text().splitlines()
+    assert lines[: len(header)] == [
+        "#sorted: chr1-chr2-pos1-pos2" if line.startswith("#sorted") else line for line in header
+    ]
+    assert sorted(lines[len(header) :]) == sorted(data)
+
+
+@pytest.mark.parametrize("size", [1, 5, 16, 1 << 20])
+def test_data_blocks(size):
+    """The data lines of a pairs file come in blocks of whole lines, with
+    their number: without the lines starting with #, wherever they are, and
+    the last line without its newline."""
+    text = b"## pairs format v1.0\n#sorted: none\nr1\tA\r\nr2\tB\r\n#amid\nr3\tC\r\nr4\tD"
+    blocks = list(hio._data_blocks(io.BytesIO(text), size=size))
+    assert b"".join(block for block, _ in blocks) == b"r1\tA\r\nr2\tB\r\nr3\tC\r\nr4\tD"
+    assert [n for _, n in blocks] == [block.count(b"\n") for block, _ in blocks[:-1]] + [
+        blocks[-1][0].count(b"\n") + 1
+    ]
+    assert all(block.endswith(b"\n") for block, _ in blocks[:-1])
+    assert list(hio._data_blocks(io.BytesIO(b"r1\tA\n#last"), size=size)) == [(b"r1\tA\n", 1)]
 
 
 #: What sort --version prints on stdout, how sort_pairs identifies it, and the
@@ -423,8 +467,8 @@ def test_python_sort_orders_as_gnu_sort(keys, tmp_path, hide_tools):
 #: Pairs data lines in the order that LC_ALL=C GNU sort gives them for keys of
 #: sort_pairs: numbers with signs, decimals, leading zeros or text; names that
 #: dictionary order ties; blanks around and in fields, and missing fields;
-#: strands that dictionary order ignores. Recorded with GNU sort 9.4, so that
-#: no sort program is needed to check them.
+#: strands other than + and -, compared byte by byte. Recorded with GNU sort
+#: 9.4, so that no sort program is needed to check them.
 GNU_ORDERS = {
     "pos1": [
         "r2\tchr1\t-1",
@@ -475,14 +519,14 @@ GNU_ORDERS = {
         "r5 x\tchr1\t1",
     ],
     "strand1-strand2": [
+        "r3\tA\t1\tA\t2\t\t-",
         "r4\tA\t1\tA\t2\t*\t*",
         "r0\tA\t1\tA\t2\t+\t-",
         "r5\tA\t1\tA\t2\t+-\t+",
         "r1\tA\t1\tA\t2\t-\t+",
         "r2\tA\t1\tA\t2\t.\t+",
-        "r7\tA\t1\tA\t2\t~\ta",
-        "r3\tA\t1\tA\t2\t\t-",
         "r6\tA\t1\tA\t2\ta\t~",
+        "r7\tA\t1\tA\t2\t~\ta",
     ],
 }
 
@@ -878,6 +922,9 @@ def test_check_fastq_entries():
         ("read_1", "read_1"),
         ("read/1/2", "read/1"),
         ("read/1x", "read/1x"),
+        # A name line of a fastq file keeps its line break
+        ("read/2\n", "read\n"),
+        ("read\n", "read\n"),
     ],
 )
 def test_strip_mate_suffix(name, stripped):

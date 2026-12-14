@@ -1,8 +1,10 @@
 """bwa in-process with pybwa: the backend that runs, the index it loads, and
 alignments that are those of the bwa program."""
 
+import io
 import os
 import random
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -443,6 +445,42 @@ def test_5spm_backends_write_the_same_pairs(synthetic_lib, indexed_genome, run_p
         assert len(alignments[0]) > 4000
 
 
+def _messages(run):
+    """The messages of a run's log, its output directory and its log named
+    alike, but the duration of the run."""
+    return [
+        re.sub(
+            r"hicstuff_\d+\.log", "LOG", line.split(" :: ", 2)[2].replace(str(run.out_dir), "OUT")
+        )
+        for line in run.log_text.splitlines()
+        if " :: " in line and " generated after " not in line
+    ]
+
+
+def test_5spm_without_no_cleanup_writes_no_bam(
+    synthetic_lib, indexed_genome, run_pipeline, monkeypatch
+):
+    """Without -n, mapping mode 5spm writes the pairs as bwa aligns the
+    reads, and writes no BAM file: the run writes what a run with -n writes,
+    and logs the same numbers."""
+    kwargs = _five_spm_kwargs(synthetic_lib, indexed_genome)
+    reference = run_pipeline("5spm_python", **kwargs)
+    modes, open_alignments = [], pysam.AlignmentFile
+
+    def recorded(path, mode="r", *args, **kwargs):
+        modes.append(mode)
+        return open_alignments(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(pysam, "AlignmentFile", recorded)
+    run = run_pipeline("5spm_python_cleanup", **dict(kwargs, no_cleanup=False))
+    monkeypatch.undo()
+    assert not [mode for mode in modes if "w" in mode]
+    assert not run.tmp_dir.exists() or not list(run.tmp_dir.iterdir())
+    for name in ("valid_idx_pcrfree.pairs.gz", "abs_fragments_contacts_weighted.cool"):
+        assert _content(run.path(name)) == _content(reference.path(name))
+    assert _messages(run) == _messages(reference)
+
+
 def test_5spm_records_the_aligned_5_ends(synthetic_lib, indexed_genome, run_pipeline):
     """Mapping mode 5spm records each mate at its aligned 5' end, the end of
     the sequenced molecule: a reverse-strand mate at the last base of its
@@ -566,6 +604,258 @@ def test_5spm_bwa_fails_before_writing(synthetic_lib, tmp_path):
             backend="binary",
         )
     assert os.listdir(tmp_path) == []
+
+
+def _first_reads(reads, n_reads, path, renamed=None):
+    """Write the first n_reads reads of a fastq file to path, the read at
+    each index of renamed named as it says."""
+    with pysam.FastxFile(str(reads)) as handle:
+        records = list(handle)[:n_reads]
+    for index, name in (renamed or {}).items():
+        records[index].name = name
+    path.write_text("".join(f"{record}\n" for record in records))
+    return path
+
+
+def _paired(reads1, reads2, genome, tmp_path, backend, **kwargs):
+    """The contigs of the alignments that paired_alignments reads, and the
+    primary alignments of each pair: the name of each mate, and its contig,
+    position, strand, CIGAR and MAPQ, or None for an unmapped mate, which
+    the bwa program places next to its mate."""
+
+    def alignment(end):
+        if end.is_unmapped:
+            return end.query_name, None
+        return end.query_name, (
+            end.reference_name,
+            end.reference_start,
+            end.is_reverse,
+            end.cigarstring,
+            end.mapping_quality,
+        )
+
+    with hbm.paired_alignments(
+        str(reads1), str(reads2), genome, backend=backend, tmp_dir=str(tmp_path), **kwargs
+    ) as (headers, pairs):
+        assert headers[0].references == headers[1].references
+        return headers[0].references, [(alignment(end1), alignment(end2)) for end1, end2 in pairs]
+
+
+def test_paired_alignments_backends_agree(synthetic_lib, indexed_genome, tmp_path):
+    """The bwa program and pybwa give the same primary alignment of each
+    mate, pair by pair, in the order of the fastq files, however many reads
+    pybwa aligns at a time."""
+    _needs_bwa()
+    reads = (synthetic_lib.reads1, synthetic_lib.reads2)
+    binary = _paired(*reads, indexed_genome, tmp_path, "binary", threads=2)
+    python = _paired(*reads, indexed_genome, tmp_path, "python", threads=2)
+    assert binary == python
+    assert _paired(*reads, indexed_genome, tmp_path, "python", batch_size=7) == python
+    contigs, pairs = python
+    assert list(contigs) == list(synthetic_lib.chroms)
+    with pysam.FastxFile(str(synthetic_lib.reads1)) as handle:
+        names = [record.name for record in handle]
+    assert [(end1[0], end2[0]) for end1, end2 in pairs] == list(zip(names, names))
+    assert sum(end[1] is None for pair in pairs for end in pair) > 100
+    assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize("backend", ["binary", "python"])
+@pytest.mark.parametrize("n_reads", [(50, 47), (49, 50)], ids=["first-longer", "second-longer"])
+def test_paired_alignments_stop_at_the_end_of_the_shorter_file(
+    backend, n_reads, synthetic_lib, indexed_genome, tmp_path, caplog
+):
+    """Both backends align the reads of the shorter file, and those of the
+    longer one up to its last: the bwa program leaves out the others, and
+    pybwa does too, aligning a batch of 7 reads of each file at a time, the
+    shorter file ending within a batch, or with one."""
+    if backend == "binary":
+        _needs_bwa()
+    files = [
+        _first_reads(reads, n, tmp_path / f"reads{mate}.fq")
+        for mate, (reads, n) in enumerate(
+            zip((synthetic_lib.reads1, synthetic_lib.reads2), n_reads), 1
+        )
+    ]
+    _, pairs = _paired(*files, indexed_genome, tmp_path, backend, batch_size=7)
+    assert len(pairs) == min(n_reads)
+    assert all(end1[0] == end2[0] for end1, end2 in pairs)
+    shorter, longer = files if n_reads[0] < n_reads[1] else files[::-1]
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        (
+            "WARNING",
+            f"{shorter} has fewer reads than {longer}: bwa mem leaves out the reads of "
+            f"{longer} after the last of {shorter}.",
+        )
+    ]
+
+
+@pytest.mark.parametrize("backend", ["binary", "python"])
+def test_paired_alignments_refuse_mates_named_differently(
+    backend, synthetic_lib, indexed_genome, tmp_path
+):
+    """Both backends stop on mates named differently, as the bwa program
+    words it."""
+    if backend == "binary":
+        _needs_bwa()
+    reads1 = _first_reads(synthetic_lib.reads1, 20, tmp_path / "reads1.fq")
+    reads2 = _first_reads(synthetic_lib.reads2, 20, tmp_path / "reads2.fq", {12: "another"})
+    with pytest.raises(
+        RuntimeError, match=r'paired reads have different names: "sim000012", "another"'
+    ):
+        _paired(reads1, reads2, indexed_genome, tmp_path, backend)
+
+
+def test_paired_alignments_stop_bwa(synthetic_lib, indexed_genome, monkeypatch):
+    """A block that ends before the pairs do, or raises, stops the bwa
+    program: the error raised is the block's."""
+    _needs_bwa()
+    started, popen = [], hbm.sp.Popen
+
+    def recorded(*args, **kwargs):
+        started.append(popen(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(hbm.sp, "Popen", recorded)
+    reads = (str(synthetic_lib.reads1), str(synthetic_lib.reads2))
+    with hbm.paired_alignments(*reads, indexed_genome, backend="binary") as (_, pairs):
+        next(pairs)
+    with (
+        pytest.raises(KeyError, match="stopped"),
+        hbm.paired_alignments(*reads, indexed_genome, backend="binary") as (_, pairs),
+    ):
+        next(pairs)
+        raise KeyError("stopped")
+    # Stopped by a signal, before the end of the alignments
+    assert [proc.returncode < 0 for proc in started] == [True, True]
+
+
+class _Record:
+    """A SAM record of a read, by name and flag."""
+
+    def __init__(self, name, flag):
+        self.query_name, self.flag = name, flag
+
+
+class _Program:
+    """The bwa program, which ends with returncode, or runs on until killed."""
+
+    def __init__(self, returncode=0, running=False):
+        self.code = returncode
+        self.returncode = None if running else returncode
+        self.killed = False
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    def wait(self):
+        if self.returncode is None:
+            self.returncode = self.code
+        return self.returncode
+
+
+#: Flags of the first and second mates, and of their other alignments
+FIRST, SECOND, SECONDARY, SUPPLEMENTARY = 0x41, 0x81, 0x100, 0x800
+
+
+def _program_pairs(records, program, stderr=b""):
+    """The pairs that _program_pairs reads from records that the bwa program
+    wrote, and stderr, as names and flags."""
+    return [
+        (end1.query_name, end1.flag, end2.query_name, end2.flag)
+        for end1, end2 in hbm._program_pairs(
+            records, program, io.BytesIO(stderr), "reads1.fq", "reads2.fq"
+        )
+    ]
+
+
+@pytest.mark.parametrize(("mate", "shorter", "longer"), [("1st", 1, 2), ("2nd", 2, 1)])
+def test_program_pairs(mate, shorter, longer, caplog):
+    """The primary alignments of the mates of each read, one after the other,
+    are paired; the other alignments are left out. A file with fewer reads,
+    which bwa says on stderr, is warned of, as pybwa warns of it."""
+    records = [
+        _Record("a", FIRST),
+        _Record("a", FIRST | SECONDARY),
+        _Record("a", SECOND),
+        _Record("a", SECOND | SUPPLEMENTARY),
+        _Record("b", FIRST),
+        _Record("b", SECOND),
+    ]
+    stderr = f"[M::mem_pestat] skip orientation FF\n[W::bseq_read] the {mate} file has fewer sequences.\n"
+    assert _program_pairs(iter(records), _Program(), stderr.encode()) == [
+        ("a", FIRST, "a", SECOND),
+        ("b", FIRST, "b", SECOND),
+    ]
+    assert [r.getMessage() for r in caplog.records] == [
+        f"reads{shorter}.fq has fewer reads than reads{longer}.fq: bwa mem leaves out the reads "
+        f"of reads{longer}.fq after the last of reads{shorter}.fq."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("records", "name"),
+    [
+        ([("a", FIRST), ("b", FIRST)], "a"),
+        ([("b", SECOND)], "b"),
+        ([("a", FIRST), ("b", SECOND)], "a"),
+        ([("a", FIRST), ("a", SECOND), ("c", FIRST)], "c"),
+    ],
+    ids=["two-first-mates", "second-mate-first", "mate-of-another-read", "first-mate-last"],
+)
+def test_program_pairs_refuse_mates_apart(records, name):
+    """Mates that do not come one after the other, the first one first, are
+    refused, by the name of the first read whose mate is not next to it."""
+    with pytest.raises(
+        RuntimeError,
+        match=f"bwa mem -5SPM did not write the alignments of the mates of {name} one after the "
+        "other.",
+    ):
+        _program_pairs(iter([_Record(*record) for record in records]), _Program())
+
+
+def test_program_pairs_raise_the_error_of_bwa():
+    """bwa that fails, once its records are read, raises with the last line
+    of its stderr."""
+    stderr = b'[M::process] read 40 sequences\n[mem_sam_pe] paired reads have different names: "a", "b"\n'
+    with pytest.raises(
+        RuntimeError,
+        match=r"^bwa mem -5SPM failed \(exit code 1\): \[mem_sam_pe\] paired reads have different "
+        r'names: "a", "b"$',
+    ):
+        _program_pairs(iter([_Record("a", FIRST), _Record("a", SECOND)]), _Program(1), stderr)
+
+
+def _cut_short(records, error):
+    """records, then error, as a SAM output that stops short."""
+    yield from records
+    raise error
+
+
+@pytest.mark.parametrize(
+    ("stderr", "reason"),
+    [(b"[E::bwa_idx_load] fail to load\n", "[E::bwa_idx_load] fail to load"), (b"", "truncated")],
+)
+def test_program_pairs_cut_short(stderr, reason):
+    """Output that stops short stops bwa, and raises with the last line of
+    its stderr, or else the error of the output, once the pairs before have
+    been read."""
+    program = _Program(running=True)
+    pairs = hbm._program_pairs(
+        _cut_short([_Record("a", FIRST), _Record("a", SECOND)], OSError("truncated")),
+        program,
+        io.BytesIO(stderr),
+        "reads1.fq",
+        "reads2.fq",
+    )
+    assert next(pairs)[0].query_name == "a"
+    with pytest.raises(RuntimeError, match=re.escape(f"failed (exit code -9): {reason}")):
+        next(pairs)
+    assert program.killed
 
 
 def test_unknown_mapping_mode(synthetic_lib, indexed_genome, tmp_path, caplog):

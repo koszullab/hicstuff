@@ -73,7 +73,8 @@ def _orientations(pairs):
 
 def test_split_pairs_by_orientation(tmp_path):
     """Each pair goes to the map of the strands its file records, the mate
-    first in the genome first; each file has the header."""
+    first in the genome first, whatever its line's end (filter_pcr_dup ends
+    lines with \\r\\n); each file has the header."""
     pairs = tmp_path / "p.pairs"
     pairs.write_text(
         "## pairs format v1.0\n#chromsize: a 1000\n"
@@ -82,12 +83,13 @@ def test_split_pairs_by_orientation(tmp_path):
         "r3\ta\t10\ta\t50\t+\t-\t0\t0\n"
         "r4\ta\t10\ta\t50\t-\t+\n"
         "r5\ta\t10\tb\t5\t+\t-\t0\t1\n"
+        "r6\ta\t20\ta\t60\t-\t+\r\n"
     )
     files = {name: tmp_path / f"{name}.pairs" for name in NAMES}
     assert hpi.split_pairs_by_orientation(pairs, files) == {
         "same_strand": 2,
         "inward": 2,
-        "outward": 1,
+        "outward": 2,
     }
     for path in files.values():
         lines = path.read_text().splitlines()
@@ -99,7 +101,7 @@ def test_split_pairs_by_orientation(tmp_path):
     # Compressed pairs are read alike
     with gzip.open(tmp_path / "p.pairs.gz", "wt") as handle:
         handle.write(pairs.read_text())
-    assert hpi.split_pairs_by_orientation(tmp_path / "p.pairs.gz", files)["outward"] == 1
+    assert hpi.split_pairs_by_orientation(tmp_path / "p.pairs.gz", files)["outward"] == 2
 
 
 def test_orientation_maps_add_up_to_the_shifted_map(microc_run, microc):

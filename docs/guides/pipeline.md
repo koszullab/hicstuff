@@ -25,8 +25,10 @@ hicstuff pipeline --mapping 5spm --enzyme DpnII --genome genome.fa --outdir out/
 | `pairs_idx` | One pairs file of 9 columns, with `frag1` and `frag2`, uncompressed | From filtering on |
 
 The BAM files may be in any order: files sorted by read name (with
-`samtools sort -n` or `-N`) are read as they are, others are sorted by name
-first, in the temporary directory.
+`samtools sort -n` or `-N`) are read as they are, as are files whose mates
+come in the same order, read by read, as `bwa mem -5SPM` writes them (those
+`--no-cleanup` keeps in mapping mode `5spm`); others are sorted by name first,
+in the temporary directory.
 
 ### Several pairs of FASTQ files
 
@@ -139,9 +141,10 @@ instaGRAAL's file names:
 replaces another. The pairs file holds the pairs the map is built from: it is
 `valid_idx_filtered.pairs.gz` after `--filter`, and
 `valid_idx_pcrfree.pairs.gz` after `--duplicates`. It is sorted by `chr1`,
-`chr2`, `pos1`, `pos2` and compressed in the BGZF format, which pairix can
-index. With `--matrix none`, the run writes no contact map, and ends with this
-file.
+`chr2`, `pos1`, `pos2`, then by `strand1` and `strand2`, and compressed in the
+BGZF format, which pairix can index: the run sorts its pairs once, in that
+order, before it filters them. With `--matrix none`, the run writes no contact
+map, and ends with this file.
 
 A run refuses to replace an output that exists, or a temporary file left by an
 earlier run, unless given `--force` (`-F`).
@@ -150,15 +153,26 @@ earlier run, unless given `--force` (`-F`).
 
 The intermediate files go to `--tmpdir` (`-T`), by default `tmp/` in the
 output directory: the alignments (`for.bam`, `rev.bam`), the pairs before and
-after each step (`valid.pairs`, `valid_idx.pairs`, …) and, in a directory of
+after each step (`valid.pairs`, `valid_idx.pairs`, …, the last of which is
+compressed into the output directory) and, in a directory of
 their own, the index built for the run when the genome has none, or the
 sequence read from an index without FASTA (a FASTA is read where it is, and
 never copied). These files are deleted at the end of the run, unless
-`--no-cleanup` (`-n`) keeps them. The `tmp/` directory stays, with what the
+`--no-cleanup` (`-n`) keeps them. In mapping mode `5spm`, the pairs are
+written with their fragments as bwa aligns the reads, into `valid_idx.pairs`:
+the alignments, in the order of the reads, and `valid.pairs` are written with
+`--no-cleanup` alone. The `tmp/` directory stays, with what the
 cleanup leaves in it: in mapping mode `cutsite`, the cut reads
 (`digest_for.fq.gz`, `digest_rev.fq.gz`). To run
 several samples in one output directory, give each its `--prefix`: the
 temporary files take it too.
+
+The pairs are sorted with `sort`, in the C locale, on `--threads` threads (or
+in Python without one, see [Installation](../installation.md)), with 2 GB of
+memory: `--sort-buffer` sets it (`--sort-buffer 8G`, or `50%` of the memory).
+Pairs that do not fit are sorted in parts, written to the temporary
+directory, then merged, which takes longer and as much disk space as the
+pairs.
 
 ### Plots
 

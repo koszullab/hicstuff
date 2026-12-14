@@ -313,12 +313,19 @@ def test_cool_matches_final_pairs(run, synthetic_lib):
 
 
 def test_final_pairs_sorted(run):
-    with gzip.open(run.path("valid_idx_pcrfree.pairs.gz"), "rt") as handle:
-        header = [line for line in handle if line.startswith("#")]
-    assert "#sorted: chr1-chr2-pos1-pos2\n" in header
+    """The final pairs are sorted by chr1, chr2, pos1, pos2, then strands,
+    once, before they are filtered: the last pairs file of the run, kept
+    with -n, is compressed as it is. The run counts the pairs it writes."""
+    with gzip.open(run.path("valid_idx_pcrfree.pairs.gz"), "rb") as handle:
+        content = handle.read()
+    assert content == run.tmp("valid_idx_pcrfree.pairs").read_bytes()
+    header = [line for line in content.decode().splitlines() if line.startswith("#")]
+    assert "#sorted: chr1-chr2-pos1-pos2" in header
     pairs = load_pairs(run.path("valid_idx_pcrfree.pairs.gz"))
-    keys = list(zip(pairs.chr1, pairs.chr2, pairs.pos1, pairs.pos2))
+    keys = list(zip(pairs.chr1, pairs.chr2, pairs.pos1, pairs.pos2, pairs.strand1, pairs.strand2))
     assert keys == sorted(keys)
+    assert log_value(run, r"(\d+) pairs remaining after removing PCR duplicates") == (len(pairs),)
+    assert log_value(run, r"\((\d+) pairs in the file\)") == (len(pairs),)
 
 
 def test_digestion_matches_truth(fastq_run, synthetic_lib):

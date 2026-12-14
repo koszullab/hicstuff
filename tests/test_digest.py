@@ -175,3 +175,84 @@ def test_attribute_fragments_follows_genome(tmp_path, caplog, listed):
     assert hcd.attribute_fragments(str(pairs), str(idx_pairs), table) == 0
     assert "discarded" not in caplog.text
     _check_chunk_output(idx_pairs, tmp_path / "fragments_list.txt", listed, ALL_CONTIGS_FRAGS)
+
+
+#: The restriction table of a genome whose contig ctg"B is named in quotes
+#: in a pairs file; ctgA is shorter than MIN_SIZE.
+QUOTED_TABLE = {
+    "ctgA": [0, 100, 200, 250],
+    'ctg"B': [0, 100, 200, 300, 400],
+    "ctgC": [0, 100, 200, 300],
+}
+PAIRS_HEADER = (
+    "## pairs format v1.0\n#sorted: readID\n#columns: readID chr1 pos1 chr2 pos2 strand1 strand2\n"
+)
+IDX_HEADER = PAIRS_HEADER.replace("strand2\n", "strand2 frag1 frag2\n")
+
+
+def test_attribute_fragments_reads_any_line(tmp_path):
+    """Lines with a field in quotes, which may hold a tab, are read by the
+    csv module, as are the lines after them, and blank lines are skipped:
+    the pairs are written as the csv module writes them."""
+    pairs = tmp_path / "quoted.pairs"
+    pairs.write_text(
+        PAIRS_HEADER + "r1\tctgC\t150\tctgC\t250\t+\t-\n"
+        "\n"
+        "r2\tctgA\t50\tctgC\t50\t+\t-\n"
+        'r3\t"ctg""B"\t120\tctgC\t300\t-\t+\n'
+        '"r\t4"\tctgC\t1\tctgC\t2\t+\t+\n'
+        "r5\tctgC\t101\tctgA\t201\t+\t-\n"
+        "r6\tctgC\t101\tctgC\t201\t+\t-\n"
+    )
+    idx_pairs = tmp_path / "idx.pairs"
+    assert hcd.attribute_fragments(str(pairs), str(idx_pairs), QUOTED_TABLE, min_size=MIN_SIZE) == 2
+    assert (
+        idx_pairs.read_bytes()
+        == (
+            IDX_HEADER + "r1\tctgC\t150\tctgC\t250\t+\t-\t5\t6\r\n"
+            'r3\t"ctg""B"\t120\tctgC\t300\t-\t+\t1\t6\r\n'
+            '"r\t4"\tctgC\t1\tctgC\t2\t+\t+\t4\t4\r\n'
+            "r6\tctgC\t101\tctgC\t201\t+\t-\t5\t6\r\n"
+        ).encode()
+    )
+
+
+def test_attribute_fragments_of_short_contigs_only(tmp_path):
+    """Pairs on contigs shorter than min_size alone are all discarded."""
+    pairs = tmp_path / "short.pairs"
+    pairs.write_text(PAIRS_HEADER + "r1\tctgA\t50\tctgA\t60\t+\t-\nr2\tctgA\t5\tctgC\t6\t+\t-\n")
+    idx_pairs = tmp_path / "idx.pairs"
+    assert hcd.attribute_fragments(str(pairs), str(idx_pairs), QUOTED_TABLE, min_size=MIN_SIZE) == 2
+    assert idx_pairs.read_text() == IDX_HEADER
+
+
+@pytest.mark.parametrize(
+    ("line", "table", "error", "message"),
+    [
+        ("r1\tctgD\t10\tctgC\t20\t+\t-\n", QUOTED_TABLE, KeyError, "ctgD"),
+        (
+            "r1\tctgC\t10\tctgC\t302\t+\t-\n",
+            QUOTED_TABLE,
+            ValueError,
+            "Read position is larger than last entry in restriction table.",
+        ),
+        (
+            "r1\tctgC\t10\tctgC\t20\t+\t-\n",
+            {"ctgC": [5, 100, 300]},
+            ValueError,
+            "The first position in the restriction table is not 0.",
+        ),
+    ],
+    ids=["unknown-contig", "past-the-end", "table-not-from-0"],
+)
+@pytest.mark.parametrize("quoted", [False, True], ids=["plain", "csv"])
+def test_attribute_fragments_errors(line, table, error, message, quoted, tmp_path):
+    """A contig the restriction table does not have, a position past the end
+    of its contig, or a table that does not start at 0, raise as find_frag
+    raises, whether the line is read as text or by the csv module."""
+    pairs = tmp_path / "wrong.pairs"
+    if quoted:
+        line = '"r""0"\tctgC\t1\tctgC\t2\t+\t+\n' + line
+    pairs.write_text(PAIRS_HEADER + line)
+    with pytest.raises(error, match=message):
+        hcd.attribute_fragments(str(pairs), str(tmp_path / "idx.pairs"), table)

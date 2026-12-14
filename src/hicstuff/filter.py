@@ -396,6 +396,11 @@ def filter_events(
         interactively.
     prefix : str
         If the library has a name, it will be shown on plots.
+
+    Returns
+    -------
+    int
+        The number of pairs kept, written to out_filtered.
     """
     n_uncuts = 0
     n_loops = 0
@@ -545,3 +550,4 @@ def filter_events(
                 "(might be due to windows environment) skipping figure "
                 "generation."
             )
+    return kept

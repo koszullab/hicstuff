@@ -49,6 +49,9 @@ flowchart TD
     attribute --> idx --> filter --> matrix
 ```
 
+In mapping mode `5spm`, the mates are paired and assigned to their fragments
+as bwa aligns them, in one pass: the BAM files and the pairs without
+fragments are written with `--no-cleanup` alone.
 [Running the pipeline](guides/pipeline.md) lists the files of each step.
 
 ## Fragments and bins

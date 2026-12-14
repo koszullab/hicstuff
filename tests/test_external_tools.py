@@ -265,9 +265,9 @@ def test_fastq_run_without_sort(mat_fmt, fastq_run, run_pipeline, hide_tools):
     # The genome is indexed already
     hide_tools("sort", "bowtie2-build")
     run = run_pipeline(f"bowtie2_normal_{mat_fmt}_without_sort", **ref.kwargs)
-    # The pairs are sorted by coordinates, by fragments for a graal matrix,
-    # and the final pairs
-    n_sorts = 3 if mat_fmt == "graal" else 2
+    # The pairs are sorted once by coordinates, in the order of the final
+    # pairs, and by fragments for a graal matrix
+    n_sorts = 2 if mat_fmt == "graal" else 1
     assert run.log_text.count("No sort program on PATH: sorting pairs in Python.") == n_sorts
     names = ["fragments_list.txt", "info_contigs.txt", "valid_idx_pcrfree.pairs.gz"]
     names.append(

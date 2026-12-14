@@ -34,8 +34,9 @@ Positions are 1-based: the aligned 5' end of each mate in mapping mode `5spm`,
 the leftmost base of its alignment otherwise (its 3' end on the reverse
 strand). The `#chromsize` lines give the length of each chromosome.
 
-The final pairs file of a run is sorted by `chr1`, `chr2`, `pos1`, `pos2`, and
-compressed in the BGZF format, which pairix can index. hicstuff's commands read
+The final pairs file of a run is sorted by `chr1`, `chr2`, `pos1`, `pos2`
+(then by `strand1` and `strand2`), and compressed in the BGZF format, which
+pairix can index. hicstuff's commands read
 uncompressed pairs files, except `distancelaw --pairs`, which reads them
 gzipped or not.
 
