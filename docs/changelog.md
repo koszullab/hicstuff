@@ -6,6 +6,8 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+## [4.3.0] - 2026-12-14
+
 ### Added
 
 - `hicstuff pipeline --nucleosome-shift auto|INT|none` moves each mate of an
