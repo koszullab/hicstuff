@@ -584,6 +584,17 @@ def test_command_refuses(args, message, nuc_lib, tmp_path):
     assert not (tmp_path / "out").exists()
 
 
+def test_command_parameter_types():
+    """--nucleosome-shift takes default (73 bp) and auto, in any case;
+    --fragment-sizes, a tuple as given from Python."""
+    from hicstuff.cli import _FragmentSizes, _TrackShift
+
+    assert _TrackShift().convert("Default", None, None) == 73
+    assert _TrackShift().convert("AUTO", None, None) == "auto"
+    assert _FragmentSizes().convert((140, 160), None, None) == (140, 160)
+    assert _FragmentSizes().convert("140,160", None, None) == (140, 160)
+
+
 def test_command_refuses_existing_files_without_force(nuc_lib, tmp_path):
     args = ["--pairs", nuc_lib.pairs, "-o", tmp_path, "-P", "s"]
     (tmp_path / "s.nucleosomes.bed").write_text("old")
