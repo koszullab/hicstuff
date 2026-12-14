@@ -27,6 +27,13 @@ which pip installs with hicstuff, so the mode needs no other program.
 `--aligner-backend binary` runs the `bwa` program instead; in this mode, both
 give the same alignments (see [bwa in-process](#bwa-in-process)).
 
+The pairs are written as bwa aligns the reads, with the fragments of their
+mates: the alignments are neither written to BAM files nor sorted by read
+name. `--no-cleanup` (`-n`) writes them all the same, to `for.bam` and
+`rev.bam`, in the order of the reads. Both backends stop on mates named
+differently (but for a final `/1` or `/2`), and stop at the end of the shorter
+FASTQ file, with a warning, as the bwa program does.
+
 ```bash
 hicstuff pipeline --mapping 5spm --enzyme DpnII,HinfI --threads 8 \
     --genome genome.fa --outdir out/ R1.fq.gz R2.fq.gz

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+import hicstuff.pipeline as hpi
 from hicstuff.cli import cli
 
 # Use global variables for input files
@@ -109,6 +110,24 @@ def test_pipeline(runner):
         ],
     )
     assert result.exit_code != 0
+
+
+def test_pipeline_sort_buffer(runner, tmp_path, monkeypatch):
+    """--sort-buffer takes a size as sort -S takes it, given to the pipeline,
+    and refuses another before the run starts."""
+    runs = []
+    monkeypatch.setattr(hpi, "full_pipeline", lambda **kwargs: runs.append(kwargs))
+    args = ["pipeline", "-g", "test_data/genome/seq.fa", "-S", "pairs"]
+    args += ["-o", str(tmp_path / "out"), "test_data/valid.pairs"]
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    result = runner.invoke(cli, [*args, "--sort-buffer", "50%"])
+    assert result.exit_code == 0, result.output
+    assert [run["sort_buffer"] for run in runs] == ["2G", "50%"]
+    result = runner.invoke(cli, [*args, "--sort-buffer", "2GB"])
+    assert result.exit_code == 2
+    assert "Invalid value for '--sort-buffer': Invalid sort buffer size '2GB'" in result.output
+    assert len(runs) == 2
 
 
 @pytest.mark.parametrize(*MATS)

@@ -1357,7 +1357,8 @@ def _write_sorted(paths, key, output):
 
 def _sort_pairs_python(in_file, out_file, sort_keys, tmp_dir=None, buffer="2G"):
     """Append the pairs of in_file to out_file in the order that
-    ``LC_ALL=C sort`` with sort_keys gives them, sorting in Python.
+    ``LC_ALL=C sort`` with sort_keys gives them, sorting in Python, and
+    return their number.
 
     The pairs are sorted in chunks that fit in buffer, written to temporary
     files in tmp_dir unless they all fit in one, and merged. The temporary
@@ -1366,6 +1367,7 @@ def _sort_pairs_python(in_file, out_file, sort_keys, tmp_dir=None, buffer="2G"):
     key = _sort_key(sort_keys)
     budget = _sort_buffer_bytes(buffer)
     chunk, size, runs, created = [], 0, [], []
+    n_pairs = 0
 
     def new_run():
         """A new temporary file, opened for writing, and its path."""
@@ -1382,6 +1384,7 @@ def _sort_pairs_python(in_file, out_file, sort_keys, tmp_dir=None, buffer="2G"):
                 if not line.endswith(b"\n"):
                     line += b"\n"
                 chunk.append(line)
+                n_pairs += 1
                 size += len(line) + _SORT_LINE_OVERHEAD
                 if size >= budget:
                     chunk.sort(key=key)
@@ -1416,9 +1419,10 @@ def _sort_pairs_python(in_file, out_file, sort_keys, tmp_dir=None, buffer="2G"):
         for path in created:
             with contextlib.suppress(FileNotFoundError):
                 os.remove(path)
+    return n_pairs
 
 
-def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G"):
+def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G", sorted_by=None):
     """
     Sort a pairs file in batches using UNIX sort, or in Python.
 
@@ -1436,11 +1440,12 @@ def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G"):
     keys : list of str
         list of columns to use as sort keys. Each column can be one of readID,
         chr1, pos1, chr2, pos2, strand1, strand2, frag1, frag2. Key priorities
-        are according to the order in the list. Chromosomes sort byte by byte
-        (chr1, chr10, chr2, as pairtools sort), positions and fragments
-        numerically, read names and strands in dictionary order. Read names
-        that dictionary order finds equal but that differ (r.1 and r1) are
-        ordered byte by byte, so that each one forms one block.
+        are according to the order in the list. Chromosomes and strands sort
+        byte by byte (chr1, chr10, chr2, as pairtools sort; + before -),
+        positions and fragments numerically, read names in dictionary order.
+        Read names that dictionary order finds equal but that differ (r.1 and
+        r1) are ordered byte by byte, so that each one forms one block. Pairs
+        equal in every key are ordered byte by byte, as whole lines.
     tmp_dir : str
         Path to the directory where temporary files will be created. Defaults
         to sort's own: $TMPDIR, else /tmp (/var/tmp for BSD sort), and to
@@ -1449,7 +1454,21 @@ def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G"):
         Number of parallel sorting threads, given with --parallel to GNU sort
         8.23 or later and to uutils sort. Other sorts choose their own.
     buffer : str
-        Buffer size used for sorting. Consists of a number and a unit.
+        Buffer size used for sorting: a number and a unit (b, K, M, G or T,
+        kibibytes by default), or a percentage of the physical memory (50%),
+        as sort -S takes it. Pairs that do not fit are sorted in parts,
+        written to tmp_dir, then merged.
+    sorted_by : list of str or None
+        The keys that the #sorted line of the output's header names: keys by
+        default. Keys after them then only break ties, such as the strands
+        after chr1, chr2, pos1, pos2 (COORD_SORT_KEYS of hicstuff.pipeline),
+        and the file is still sorted by the keys named.
+
+    Returns
+    -------
+    int
+        The number of pairs sorted: the lines after the header, but those
+        starting with "#".
 
     Raises
     ------
@@ -1466,23 +1485,24 @@ def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G"):
     # it ties contig_01 with contig_1, whose pairs then interleave and cannot
     # be indexed by pairix. Byte order is also the order of pairtools sort,
     # which pairtools merge expects. Dictionary order (-d) ignores
-    # punctuation, so it ties r.1 with r1, and + with -: a plain comparison
-    # of the same column follows it and decides between such values.
+    # punctuation, so it ties r.1 with r1: a plain comparison of the same
+    # column follows it and decides between such values. Strands, + or -,
+    # which dictionary order would ignore whole, compare byte by byte alone.
     key_map = {
         "readID": ["-k1,1d", "-k1,1"],
         "chr1": ["-k2,2"],
         "pos1": ["-k3,3n"],
         "chr2": ["-k4,4"],
         "pos2": ["-k5,5n"],
-        "strand1": ["-k6,6d", "-k6,6"],
-        "strand2": ["-k7,7d", "-k7,7"],
+        "strand1": ["-k6,6"],
+        "strand2": ["-k7,7"],
         "frag1": ["-k8,8n"],
         "frag2": ["-k9,9n"],
     }
 
     # Transform column names to the corresponding sort keys, before anything
     # is written
-    unknown = [k for k in keys if k not in key_map]
+    unknown = [k for k in [*keys, *(sorted_by or [])] if k not in key_map]
     if unknown:
         raise ValueError(
             f"Unknown sort key(s) {', '.join(unknown)}: choose among {', '.join(key_map)}."
@@ -1497,13 +1517,12 @@ def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G"):
     with open(out_file, "w") as output:
         for line in header:
             if line.startswith("#sorted"):
-                output.write("#sorted: {}\n".format("-".join(keys)))
+                output.write("#sorted: {}\n".format("-".join(sorted_by or keys)))
             else:
                 output.write(line + "\n")
 
     if sort_version is None:
-        _sort_pairs_python(in_file, out_file, sort_keys, tmp_dir=tmp_dir, buffer=buffer)
-        return
+        return _sort_pairs_python(in_file, out_file, sort_keys, tmp_dir=tmp_dir, buffer=buffer)
 
     # Sort pairs and append to file. The pairs are streamed to sort from
     # Python, through a decompressing reader if the input is compressed.
@@ -1514,6 +1533,7 @@ def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G"):
         sort_cmd.append(f"--temporary-directory={tmp_dir}")
     if parallel_ok:
         sort_cmd.append(f"--parallel={threads}")
+    n_pairs = 0
     with read_compressed(in_file, "rb") as pairs, open(out_file, "ab") as output:
         sort_proc = sp.Popen(
             sort_cmd,
@@ -1523,8 +1543,10 @@ def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G"):
             env={**os.environ, "LC_ALL": "C"},
         )
         try:
-            # Skip the header, and any other comment line
-            sort_proc.stdin.writelines(line for line in pairs if not line.startswith(b"#"))
+            # Without the header, and any other comment line
+            for block, n_lines in _data_blocks(pairs):
+                sort_proc.stdin.write(block)
+                n_pairs += n_lines
         except BrokenPipeError:
             pass  # sort exited early: its exit code is checked below
         except BaseException:
@@ -1542,6 +1564,26 @@ def sort_pairs(in_file, out_file, keys, tmp_dir=None, threads=1, buffer="2G"):
             f"Sorting pairs from {in_file} into {out_file} failed "
             f"(sort exit code {sort_proc.returncode})."
         )
+    return n_pairs
+
+
+def _data_blocks(pairs, size=1 << 20):
+    """The data lines of a pairs file open for reading bytes, in blocks of
+    about size bytes, each with its number of lines: whole lines, without
+    the header or any other line starting with "#", as sort_pairs sorts them.
+    The last line may lack its newline, which sort adds."""
+    rest = b""
+    while block := pairs.read(size):
+        block = rest + block
+        end = block.rfind(b"\n") + 1
+        block, rest = block[:end], block[end:]
+        if block.startswith(b"#") or b"\n#" in block:
+            lines = [line for line in block.split(b"\n")[:-1] if not line.startswith(b"#")]
+            block = b"".join(line + b"\n" for line in lines)
+        if block:
+            yield block, block.count(b"\n")
+    if rest and not rest.startswith(b"#"):
+        yield rest, 1
 
 
 def get_pairs_header(pairs):
@@ -1866,10 +1908,6 @@ def check_bam_entries(in_file):
     return int(ps.view("-c", in_file))
 
 
-#: Mate suffix at the end of a read name.
-_MATE_SUFFIX = re.compile(r"/[12]$")
-
-
 def strip_mate_suffix(name):
     """
     Read name without its mate suffix, ``/1`` or ``/2``, if it has one.
@@ -1895,7 +1933,14 @@ def strip_mate_suffix(name):
     >>> strip_mate_suffix("read/12")
     'read/12'
     """
-    return _MATE_SUFFIX.sub("", name)
+    # What re.sub(r"/[12]$", "", name) removes, whose $ also matches before
+    # a final line break, without a regular expression: this runs on every
+    # read of a library
+    if name.endswith(("/1", "/2")):
+        return name[:-2]
+    if name.endswith(("/1\n", "/2\n")):
+        return name[:-3] + "\n"
+    return name
 
 
 #: Python code that runs ``samtools <command> <args>`` with the samtools that
