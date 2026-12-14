@@ -143,10 +143,11 @@ first.
   `-+`, beside the nucleosome shift of the run's map.
 
 graal, bg2, metacool and `--matrix none` runs write none. The log gives them in
-one line: `Orientation maps, unbalanced, of the pairs before --filter, without
-their 1204 PCR duplicates: sample.same_strand.mcool (35442 pairs),
-sample.inward.mcool (40212 pairs), sample.outward.mcool (30318 pairs).`, or of
-`the final pairs` without `--filter`.
+one line, here of a Hi-C run with `--filter -D`: `Orientation maps, unbalanced,
+of the pairs before --filter, without their 743 PCR duplicates:
+sample.same_strand.mcool (28781 pairs), sample.inward.mcool (21606 pairs),
+sample.outward.mcool (13751 pairs).`, or `of the final pairs` without
+`--filter`.
 
 ## metacool
 
