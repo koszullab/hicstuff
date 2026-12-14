@@ -106,7 +106,7 @@ every resolution of a `.mcool` (`cooler info --metadata`):
 | Key | Value |
 |---|---|
 | `nucleosome_shift_bp` | The shift, in bp: each mate on the forward strand was moved this much downstream, each on the reverse strand upstream |
-| `nucleosome_shift_source` | `auto`, estimated from the run's pairs, or `user`, given by `--nucleosome-shift` |
+| `nucleosome_shift_source` | `default`, the default of a run with `-e mnase` and `-m 5spm`, 73 bp; `auto`, estimated from the run's pairs (`--nucleosome-shift auto`); or `user`, given by `--nucleosome-shift` |
 | `nucleosome_fragment_length_bp` | With `auto`: F, the lag in bp at which the strand cross-correlation of the 5' ends peaks, of which the shift is half; the shift is 73 bp when F is outside 100 to 200 bp. Left out without a peak |
 
 The cool map of a run without a shift has none of these keys.
@@ -251,9 +251,10 @@ names the nuclease in lower case, the line after the header the 100 bp chunks
 it cuts the genome into (`Enzyme is 'mnase', setting chunk size to 100 bp.`).
 A run whose cool map is shifted to the dyads of its nucleosomes logs the
 shift, and where it comes from, before it builds the map:
-`Nucleosome shift: 73 bp (strand cross-correlation peak at 146 bp).`, or
-`(given by --nucleosome-shift)`, or, without a peak between 100 and 200 bp,
-`(default, as the strand cross-correlation tells none)`. The run's first lines, after the header, say that it
+`Nucleosome shift: 73 bp (default for -e mnase -m 5spm).`, by default; or
+`(given by --nucleosome-shift)`; or, with `--nucleosome-shift auto`,
+`(strand cross-correlation peak at 146 bp)`, or, without a peak between 100
+and 200 bp, `(default, as the strand cross-correlation tells none)`. The run's first lines, after the header, say that it
 infers its enzymes from its first reads, then what the reads told: the
 enzymes, and for each the reads with its ligation junction and those that
 start at its cut site; or the strongest of the enzymes tested, with a warning,
@@ -347,7 +348,7 @@ mapped_reads_pct    89.38
 | `mnase` | | | For a run given `--enzyme mnase`: the nucleosomes of its final pairs, measured on their 5' ends (mapping mode `5spm`), in the pass that counts them; with the other modes, `five_prime` alone, the others `NA`. See [Micro-C libraries](guides/micro-c.md#the-report) | |
 | | `five_prime` | | `true` when the pairs record the 5' end of each mate: the header's `aligner` is `bwa mem -5SPM` | |
 | | `nucleosome_shift_bp` | bp | The shift of the run's cool matrix, from its log (`Nucleosome shift: …`), or else from its metadata; `NA` for a matrix not shifted | |
-| | `nucleosome_shift_source` | | `auto`, estimated, or `user`, given by `--nucleosome-shift` | |
+| | `nucleosome_shift_source` | | `default`, the default of `-e mnase -m 5spm` (73 bp); `auto`, estimated (`--nucleosome-shift auto`), or the 73 bp it falls back on without a peak; or `user`, given by `--nucleosome-shift` | |
 | | `correlation_pairs` | pairs | The cis pairs the strand cross-correlation is measured on: all of them, up to 5 million, drawn from a hash of the names of their reads | |
 | | `nucleosome_fragment_length_bp` | bp | F, the lag from 80 to 220 bp at which the strand cross-correlation of the 5' ends peaks: the length of DNA a nucleosome protects, less one | |
 | | `curves_shift_bp` | bp | The shift of the curves `_shifted` of `mnase_orientation_ps`: `nucleosome_shift_bp`, or else half of F (73 bp for an F outside 100 to 200 bp) | |

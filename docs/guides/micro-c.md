@@ -16,7 +16,7 @@ hicstuff pipeline -m 5spm -e mnase -b 100 -t 8 -D -g genome.fa -o out/ R1.fq.gz 
 which MNase, cutting at no site, leaves no fragments to replace; the log's
 header names it, `enzyme: mnase`. `-m 5spm` records each mate at its 5' end,
 which the run then moves onto the dyad of its nucleosome as it builds the cool
-map: `--nucleosome-shift auto`, the default.
+map: by 73 bp, unless `--nucleosome-shift` says otherwise.
 
 ## 5' ends
 
@@ -46,7 +46,29 @@ pair whose two mates cross as they move (a `-+` pair closer than 2h) is
 counted in the upper triangle, as `cooler cload pairs` counts the pairs whose
 first mate is the second in the genome; a mate is kept within its chromosome.
 
-## Measuring h
+## The shift, h
+
+By default, a run with `-e mnase` and `-m 5spm` moves each mate by 73 bp:
+half of 146 bp, the distance between the 5' ends of the two reads of a
+nucleosome, which wraps 147 bp; they are its first and last bases. The
+default estimates nothing, and the log says so:
+
+```text
+INFO :: Nucleosome shift: 73 bp (default for -e mnase -m 5spm).
+```
+
+The metadata of the cool map, at every resolution of a `.mcool`, hold it:
+`nucleosome_shift_bp` and `nucleosome_shift_source` (`default`) (see
+[File formats](../formats.md#cool-and-mcool)).
+
+73 bp is the shift that agrees best with MNase-seq, even where the library
+tells another. On a yeast Micro-C library of 23 million pairs, whose strand
+cross-correlation peaks at 118 bp (h = 59 bp), the 5' ends moved by 73 bp
+correlate better with an MNase-seq track (r = 0.73 at 1 bp, against 0.70 at
+59 bp), and more of the nucleosomes called from them lie within 20 bp of
+MNase-seq's (61.5 %, against 54.2 %).
+
+### Measuring h
 
 `--nucleosome-shift auto` measures h on the run's final pairs, once the PCR
 duplicates are removed, from the strand cross-correlation of their 5' ends:
@@ -69,10 +91,12 @@ The log gives h, and the peak it was measured from:
 INFO :: Nucleosome shift: 73 bp (strand cross-correlation peak at 146 bp).
 ```
 
-and the metadata of the cool map, at every resolution of a `.mcool`, hold it:
-`nucleosome_shift_bp`, `nucleosome_shift_source` (`auto`) and
-`nucleosome_fragment_length_bp`, F (see
-[File formats](../formats.md#cool-and-mcool)).
+and the metadata of the cool map hold it: `nucleosome_shift_bp`,
+`nucleosome_shift_source` (`auto`) and `nucleosome_fragment_length_bp`, F.
+The report measures F in every MNase run of 5' ends, whatever its shift
+([below](#the-report)).
+
+### Another shift, or none
 
 `--nucleosome-shift 60` shifts by 60 bp, from 0 to 200, in any run in mapping
 mode `5spm`, whatever its enzyme (source `user`); it is refused in the other

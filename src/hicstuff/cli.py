@@ -1004,8 +1004,8 @@ class _Binning(click.ParamType):
 
 
 class _NucleosomeShift(click.ParamType):
-    """The --nucleosome-shift of the pipeline: auto, none or a number of bp
-    (see hicstuff.mnase.parse_shift)."""
+    """The --nucleosome-shift of the pipeline: auto, none or a number of bp,
+    or default, its default (see hicstuff.mnase.parse_shift)."""
 
     name = "nucleosome_shift"
 
@@ -1147,13 +1147,14 @@ class _NucleosomeShift(click.ParamType):
 @click.option("-n", "--no-cleanup", is_flag=True, help="Keep intermediary files.")
 @click.option(
     "--nucleosome-shift",
-    default="auto",
-    show_default=True,
+    default="default",
+    show_default=f"{hmn.DEFAULT_SHIFT} with -e mnase -m 5spm, else none",
     type=_NucleosomeShift(),
     metavar="auto|INT|none",
     help="Move each mate of an MNase library (Micro-C) this many bp towards the dyad of its "
-    "nucleosome, by strand, as the cool matrix is built: auto measures it on the pairs of a "
-    "run with -e mnase and -m 5spm, and shifts nothing in other runs; INT, from 0 to "
+    "nucleosome, by strand, as the cool matrix is built: by default "
+    f"{hmn.DEFAULT_SHIFT} bp in a run with -e mnase and -m 5spm, and nothing in other runs; "
+    "auto measures it on the pairs of such a run; INT, from 0 to "
     f"{hmn.MAX_SHIFT}, needs -m 5spm, whose pairs record the 5' end of each mate. The pairs "
     "files keep the positions as aligned.",
 )
@@ -1272,7 +1273,7 @@ def pipeline(
 
     \b
     Example — a Micro-C library, its contacts moved to the dyads of their
-    nucleosomes (--nucleosome-shift auto):
+    nucleosomes, 73 bp from the 5' end of each mate (--nucleosome-shift):
 
         hicstuff pipeline -m 5spm -e mnase -b 100 -g ref.fa R1.fq.gz R2.fq.gz
 
@@ -1325,7 +1326,7 @@ def pipeline(
     # A nucleosome shift moves the 5' ends of the mates, which the pairs of
     # mapping mode 5spm alone record. mnase and dnase are turned into chunks of
     # 100 bp by the pipeline, which logs it.
-    if nucleosome_shift not in ("auto", 0) and mapping != "5spm":
+    if nucleosome_shift not in ("default", "auto", 0) and mapping != "5spm":
         raise click.UsageError(hmn.shift_needs_five_prime(nucleosome_shift))
     if outdir is None:
         outdir = os.getcwd()

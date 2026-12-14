@@ -1478,8 +1478,10 @@ def _nucleosome_shift(nucleosome_shift, pairs_file, info_contigs):
     Parameters
     ----------
     nucleosome_shift : int or str
-        A number of bp, as given (source user), or "auto", estimated from
-        pairs_file (see hicstuff.mnase.estimate_shift).
+        A number of bp, as given (source user); "default",
+        hicstuff.mnase.DEFAULT_SHIFT, which estimates nothing (source
+        default); or "auto", estimated from pairs_file (see
+        hicstuff.mnase.estimate_shift).
     pairs_file : str
         The run's final pairs, of 5' ends.
     info_contigs : str
@@ -1489,10 +1491,16 @@ def _nucleosome_shift(nucleosome_shift, pairs_file, info_contigs):
     -------
     tuple
         The shift, and the metadata: nucleosome_shift_bp,
-        nucleosome_shift_source (auto or user) and, estimated with a peak,
-        nucleosome_fragment_length_bp, the lag at which the strand
+        nucleosome_shift_source (default, auto or user) and, estimated with
+        a peak, nucleosome_fragment_length_bp, the lag at which the strand
         cross-correlation peaks.
     """
+    if nucleosome_shift == "default":
+        logger.info("Nucleosome shift: %d bp (default for -e mnase -m 5spm).", hmn.DEFAULT_SHIFT)
+        return hmn.DEFAULT_SHIFT, {
+            "nucleosome_shift_bp": hmn.DEFAULT_SHIFT,
+            "nucleosome_shift_source": "default",
+        }
     if nucleosome_shift != "auto":
         logger.info("Nucleosome shift: %d bp (given by --nucleosome-shift).", nucleosome_shift)
         return nucleosome_shift, {
@@ -2044,7 +2052,7 @@ def full_pipeline(
     cmd=None,
     report=True,
     sequences=True,
-    nucleosome_shift="auto",
+    nucleosome_shift="default",
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -2213,15 +2221,17 @@ def full_pipeline(
     nucleosome_shift : str, int or None
         How far each mate of an MNase library (Micro-C) is moved towards the
         dyad of its nucleosome, by strand, when the cool matrix is built:
-        "auto", "none" (or None, or 0), or a number of bp up to
-        hicstuff.mnase.MAX_SHIFT (see hicstuff.mnase). "auto" estimates it
-        from the final pairs of a run given enzyme mnase in mapping mode
-        5spm, and shifts nothing in other runs; a number shifts the pairs of
-        any run in mapping mode 5spm, whose pairs record the 5' ends of the
+        "default", "auto", "none" (or None, or 0), or a number of bp up to
+        hicstuff.mnase.MAX_SHIFT (see hicstuff.mnase). "default", the
+        default, is hicstuff.mnase.DEFAULT_SHIFT, 73 bp, in a run given
+        enzyme mnase in mapping mode 5spm, and shifts nothing in other runs;
+        "auto" estimates the shift from the final pairs of such a run, and
+        shifts nothing in other runs either; a number shifts the pairs of any
+        run in mapping mode 5spm, whose pairs record the 5' ends of the
         mates, and raises ValueError in the other modes, before the run
-        writes anything. The shift, its source (auto or user) and the peak it
-        was estimated from are stored in the metadata of the cool matrix
-        (nucleosome_shift_bp, nucleosome_shift_source and
+        writes anything. The shift, its source (default, auto or user) and
+        the peak it was estimated from are stored in the metadata of the
+        cool matrix (nucleosome_shift_bp, nucleosome_shift_source and
         nucleosome_fragment_length_bp). The pairs files keep the positions as
         aligned, and graal, bg2 and metacool matrices are not shifted.
     """
@@ -2291,7 +2301,7 @@ def full_pipeline(
     except ValueError as err:
         logger.error(str(err))
         raise
-    if nucleosome_shift not in ("auto", 0) and mapping != "5spm":
+    if nucleosome_shift not in ("default", "auto", 0) and mapping != "5spm":
         msg = hmn.shift_needs_five_prime(nucleosome_shift)
         logger.error(msg)
         raise ValueError(msg)
@@ -2920,10 +2930,10 @@ def full_pipeline(
             pairs_count,
         )
 
-    # The nucleosome shift: given, or, auto, estimated from the final pairs of
-    # an MNase library in mapping mode 5spm, whose pairs record the 5' ends of
-    # the mates. A cool matrix alone is shifted.
-    if nucleosome_shift == "auto" and not (nuclease == "mnase" and mapping == "5spm"):
+    # The nucleosome shift: given; or, by default, 73 bp, or, auto, estimated
+    # from the final pairs, for an MNase library in mapping mode 5spm, whose
+    # pairs record the 5' ends of the mates. A cool matrix alone is shifted.
+    if nucleosome_shift in ("default", "auto") and not (nuclease == "mnase" and mapping == "5spm"):
         if nuclease == "mnase" and mat_fmt == "cool":
             logger.info(
                 "The pairs record the leftmost base of each mate, not its 5' end: the contacts "
