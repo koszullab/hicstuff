@@ -13,6 +13,12 @@ pairs file of 5' ends, and `shift_records` moves the mates of a chunk of pairs,
 as the pipeline does when it builds a cool matrix (see
 [Micro-C libraries](../guides/micro-c.md)).
 
+`hicstuff.nucleosomes` holds the nucleosomes of a library, as
+`hicstuff nucleosomes` and the pipeline of a Micro-C run write them:
+`dyads_from_pairs` and `dyads_from_bam` read their dyads, `write_nucleosomes`
+writes their positions and coverage tracks and the BED file of their calls
+(see [Micro-C libraries](../guides/micro-c.md#nucleosome-tracks-and-calls)).
+
 `hicstuff.stats` reads the statistics of a run from its log, as
 `hicstuff stats` does, and `hicstuff.log` holds the logger every module writes
 to.
@@ -20,6 +26,8 @@ to.
 ::: hicstuff.pipeline
 
 ::: hicstuff.mnase
+
+::: hicstuff.nucleosomes
 
 ::: hicstuff.stats
 

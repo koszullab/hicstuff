@@ -76,6 +76,7 @@ steps on the test data of this repository.
 | [`scalogram`](https://koszullab.github.io/hicstuff/cli/#scalogram) | Draw contacts by distance along the genome |
 | [`distancelaw`](https://koszullab.github.io/hicstuff/cli/#distancelaw) | Compute and plot the distance law, P(s) |
 | [`missview`](https://koszullab.github.io/hicstuff/cli/#missview) | Show the bins reads of a given length cannot reach |
+| [`nucleosomes`](https://koszullab.github.io/hicstuff/cli/#nucleosomes) | Call nucleosomes, and write their positions and coverage, from Micro-C pairs or MNase-seq fragments |
 | [`stats`](https://koszullab.github.io/hicstuff/cli/#stats) | Summarise the log of a pipeline run |
 
 ## Contributing

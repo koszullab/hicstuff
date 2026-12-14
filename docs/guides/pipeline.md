@@ -131,6 +131,7 @@ instaGRAAL's file names:
 | Pairs | `valid_idx.pairs.gz` | `sample.valid_idx.pairs.gz` | always |
 | Distance law | `distance_law.txt` | `sample.distance_law.txt` | with `--distance-law` |
 | Plots | `plots/*.pdf` | `plots/sample_*.pdf` | with `--plot` |
+| Nucleosomes | `nucleosome_positions.bw`, `nucleosome_coverage.bw`, `nucleosomes.bed` | `sample.nucleosome_positions.bw`, … | with a nucleosome shift: `-e mnase -m 5spm` ([Micro-C libraries](micro-c.md#nucleosome-tracks-and-calls)) |
 | Report | `hicstuff.report.txt`, `.report_mqc.yaml`, `.report.html` | `sample.report.txt`, … | always |
 
 `<date>` is the time the run started, as `YYYYmmddHHMMSS`, so a log never

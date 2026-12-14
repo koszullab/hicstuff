@@ -525,8 +525,8 @@ def test_nucleosome_shift_falls_back_to_the_default(tmp_path, caplog):
         tmp_path / "contigs", sep="\t", index=False
     )
     empty = _write_pairs(pd.DataFrame(columns=hmn._COLUMNS), tmp_path / "e.pairs", {})
-    shift, metadata = hpi._nucleosome_shift("auto", str(empty), str(tmp_path / "contigs"))
-    assert shift == 73
+    shift, metadata, estimate = hpi._nucleosome_shift("auto", str(empty), str(tmp_path / "contigs"))
+    assert shift == 73 and not estimate.valid
     assert metadata == {"nucleosome_shift_bp": 73, "nucleosome_shift_source": "auto"}
     assert "has no peak between 80 and 220 bp" in caplog.text
     assert "Nucleosome shift: 73 bp (default, as the strand cross-correlation tells none)." in (
@@ -541,9 +541,13 @@ def test_nucleosome_shift_with_a_peak_out_of_range(tmp_path, caplog, monkeypatch
     pd.DataFrame({"contig": ["chr1"], "length": [1000]}).to_csv(
         tmp_path / "contigs", sep="\t", index=False
     )
-    shift, metadata = hpi._nucleosome_shift("auto", "pairs", str(tmp_path / "contigs"))
+    shift, metadata, _ = hpi._nucleosome_shift("auto", "pairs", str(tmp_path / "contigs"))
     assert (shift, metadata["nucleosome_fragment_length_bp"]) == (73, 214)
     assert "of the 9 cis pairs peaks at 214 bp, outside 100 to 200 bp" in caplog.text
+    # Without a shifted matrix, nothing is logged: the matrix's line alone is
+    caplog.clear()
+    assert hpi._nucleosome_shift("auto", "pairs", str(tmp_path / "contigs"), matrix=False)[0] == 73
+    assert not caplog.text
 
 
 @pytest.mark.parametrize("shift", [60, "60"])

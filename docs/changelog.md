@@ -37,8 +37,44 @@ follow [semantic versioning](https://semver.org).
   aligned and shifted), and the section Nucleosomes of its page. The report of
   an MNase run in another mapping mode says to map with `-m 5spm`.
   ([#154](https://github.com/koszullab/hicstuff/pull/154))
+- `hicstuff nucleosomes` calls the nucleosomes of a library, and writes their
+  positions and coverage: from the pairs of a Micro-C library (`--pairs`),
+  each mate of which, moved along its strand by the nucleosome shift (73 bp
+  by default, or `--nucleosome-shift INT|auto`), gives the dyad of its
+  nucleosome, or from the BAM file of a paired-end MNase-seq library
+  (`--bam`), each fragment of which, within `--fragment-sizes` (130 to 200
+  bp, both included), gives one, at its centre. It writes
+  `<prefix>.nucleosome_positions.bw`, each dyad spread over 40 bp, and
+  `<prefix>.nucleosome_coverage.bw`, the DNA each nucleosome protects
+  (`--coverage/--no-coverage`, on with `--pairs` and off with `--bam` by
+  default), both in counts per million dyads at 1 bp, and
+  `<prefix>.nucleosomes.bed`, the nucleosomes called, BED6+4, with their
+  signal, prominence, peak-to-flank ratio and fuzziness: the peaks of the
+  counts of dyads smoothed with a Gaussian of 15 bp, at least 100 bp apart.
+  It replaces the lab's R scripts, which called the nucleosomes of one
+  chromosome. In the API, the module `hicstuff.nucleosomes`. See
+  [File formats](formats.md#nucleosomes).
+- `hicstuff pipeline` writes the tracks and calls of the nucleosomes of a run
+  with a nucleosome shift, by default every run with `-e mnase -m 5spm`, from
+  its final pairs, at the shift of its map, whatever its matrix:
+  `<prefix>.nucleosome_positions.bw`, `<prefix>.nucleosome_coverage.bw` and
+  `<prefix>.nucleosomes.bed`, as `hicstuff nucleosomes` writes them. The log
+  gives them in a new line, `Nucleosomes: 46010954 dyads, 70621 called (5.8
+  per kb, spacing 162 bp), h = 73 bp`. `--no-nucleosome-tracks` writes none,
+  and neither does a run without a shift, nor one whose `--nucleosome-shift
+  auto` finds no peak, as a library without nucleosomes leaves it: its log
+  says so, in a line that starts with `No nucleosome tracks nor calls:`. In
+  the API, `full_pipeline(nucleosome_tracks=True)`. See
+  [Micro-C libraries](guides/micro-c.md#nucleosome-tracks-and-calls).
 
 ### Changed
+
+- hicstuff depends on pyBigWig, 0.3.23 or newer, which writes the
+  nucleosome tracks in bigWig. PyPI has wheels of it for Linux on x86-64
+  alone, with Python 3.10 to 3.13: elsewhere, `pip install hicstuff` builds
+  it, with a C compiler and the zlib headers (see
+  [Installation](installation.md#platforms-that-need-a-compiler)). Conda
+  installs it from bioconda, and the Docker image holds bioconda's.
 
 - `hicstuff pipeline -e mnase` (or `dnase`), in any case, names the nuclease in
   the log's header, `enzyme: mnase`, rather than `100`, and so does the

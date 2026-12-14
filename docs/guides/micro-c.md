@@ -133,6 +133,39 @@ mapping mode says to map with `-m 5spm`.
   excess** is the share of the cis pairs they are, beyond the other
   orientations.
 
+## Nucleosome tracks and calls
+
+Every mate of a Micro-C library is an MNase cut at the border of its
+nucleosome, as the 5' end of a single-end MNase-seq read is: moved h bp along
+its strand, it estimates the dyad of that nucleosome. A run with a nucleosome
+shift, by default every run with `-e mnase -m 5spm`, writes the nucleosomes
+these dyads show, from its final pairs, at the shift of its map, whatever the
+map's format: `<prefix>.nucleosome_positions.bw`, each dyad spread over 40 bp,
+`<prefix>.nucleosome_coverage.bw`, the 147 bp each nucleosome protects, both
+in counts per million dyads, and `<prefix>.nucleosomes.bed`, the nucleosomes
+called, with their scores ([File formats](../formats.md#nucleosomes)). Every
+mate counts, of cis and trans pairs alike, and of every orientation: the `+-`
+pairs of unligated spans of nucleosomes too, whose mates are MNase cuts at the
+borders of nucleosomes all the same. On a yeast library of 23 million pairs,
+the positions track correlates with MNase-seq's at r = 0.73, at 1 bp, and 61 %
+of the 5.8 calls per kb lie within 20 bp of a peak of MNase-seq, against 25 %
+by chance, spaced 162 bp apart, as the library's repeat length, 160 bp, says.
+The log gives them in one line:
+
+```text
+INFO :: Nucleosomes: 46010954 dyads, 70621 called (5.8 per kb, spacing 162 bp), h = 73 bp
+```
+
+`--no-nucleosome-tracks` writes none, and so does a run without a shift. With
+`--nucleosome-shift auto`, a strand cross-correlation without a peak, as a
+library without nucleosomes, a bacterium's, leaves it, shifts the map by 73 bp
+but writes no tracks: their calls would be noise, and the log says so. The
+default estimates nothing, and writes them for any MNase library: the
+report's F and repeat length tell whether it has nucleosomes.
+[`hicstuff nucleosomes`](../cli.md#nucleosomes) writes them again, at another
+shift, from the run's pairs, and from the BAM file of a paired-end MNase-seq
+library.
+
 ## What is not shifted
 
 - The pairs files keep the positions as aligned: their 5' ends.

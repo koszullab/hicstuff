@@ -1254,6 +1254,7 @@ dependencies = [
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pandas", version = "3.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pybigwig" },
     { name = "pybwa" },
     { name = "pysam" },
     { name = "python-dateutil", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -1295,6 +1296,7 @@ requires-dist = [
     { name = "metacooler", specifier = ">=0.7.0" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "pandas", specifier = ">=2.0" },
+    { name = "pybigwig", specifier = ">=0.3.23" },
     { name = "pybwa", specifier = ">=2.3.2,<2.4" },
     { name = "pysam", specifier = ">=0.23.2" },
     { name = "python-dateutil", specifier = ">=2.8.2" },
@@ -3148,6 +3150,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/ae/ff/0e6cd73832d97c3852284eda9bee2428c53a92bcf6f6aa4bda1e15314a59/pyarrow-26.0.1-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:b801300d65859adaf611c9c0a4cb39bd3cb1713b60b974ad20650a8a0f8af2fd", size = 55512474, upload-time = "2026-11-03T10:53:56.512Z" },
     { url = "https://files.pythonhosted.org/packages/f0/1e/43cdcf9719169f0228b3e516e5004ed0acfc3a4c70ce35e3f2a80a485baf/pyarrow-26.0.1-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:2623b6c20637c0e2c40be96bda3d127dde49d6e6734ad6e71df91a013e40a3c4", size = 58616300, upload-time = "2026-11-03T10:54:04.472Z" },
     { url = "https://files.pythonhosted.org/packages/df/bf/8e29b47c61fc961e92e96db129d5dc7b716c2091dfe05359e70f20d712b9/pyarrow-26.0.1-cp315-cp315t-win_amd64.whl", hash = "sha256:55b1d871f21c8ed249c93f7375a35c35aa9b7b3af6896405cb8a6b67ad9bc7f9", size = 29909417, upload-time = "2026-11-03T10:54:09.613Z" },
+]
+
+[[package]]
+name = "pybigwig"
+version = "0.3.30"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ce/b0/85e0ec7095b3b2d7a17da0837ee13f24756c1b7f8d283e8c3b443e5e2826/pybigwig-0.3.30.tar.gz", hash = "sha256:0aadc9c43969c4cde2cd502902fe7931ba5e851462862e6c25d15758811ec6e0", size = 76124, upload-time = "2026-11-14T16:15:46.219Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5f/1d/7c70334c2dfc6f5d4f58f891b8f5492526ed3f129332276168d4b83a4882/pybigwig-0.3.30-cp310-cp310-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:edce49a21b069e033fa775e332b512a7924d93364a124d33c730ab9d608c3f42", size = 187854, upload-time = "2026-11-14T16:15:47.481Z" },
+    { url = "https://files.pythonhosted.org/packages/84/88/fdd6341c8b35c77b8113701457eb43e6aa49e0bce3d2d4dac6132205781e/pybigwig-0.3.30-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:18504f12a5494ec9010cb1f0d6a4e40193b5ad562cff3f2879f49a912090e124", size = 190246, upload-time = "2026-11-14T16:15:48.464Z" },
+    { url = "https://files.pythonhosted.org/packages/40/d0/f9a5727be3d2480c37abafe37f14ca6ecb458f19ce5f003a729018b61f40/pybigwig-0.3.30-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b5d179ab61b76c3828df1fc163c9f52bf082a9d894a62c66155e5394badcac87", size = 191729, upload-time = "2026-11-14T16:15:49.456Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/d4/b6acce048941082be26a9794a7ef6b1a44cd39cd7d0ddb5050f30ea24d53/pybigwig-0.3.30-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c74b181d32bb13c188de89e88f4ee36390592f03292a355594abcb084a51b357", size = 191744, upload-time = "2026-11-14T16:15:50.351Z" },
 ]
 
 [[package]]

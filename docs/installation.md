@@ -73,9 +73,17 @@ apt-get install bowtie2 bwa minimap2 tabix
 ## Platforms that need a compiler
 
 pip installs wheels where they exist, and builds the other dependencies from
-source, which needs a C compiler, make and the zlib headers. As of November
+source, which needs a C compiler, make and the zlib headers. As of December
 2026:
 
+- **Everywhere but Linux on x86-64 with Python 3.10 to 3.13:** pyBigWig,
+  which writes the nucleosome tracks, publishes wheels for that platform
+  alone. Elsewhere, pip builds it, with a C compiler and the zlib headers
+  (libcurl, which reads remote files, is not needed): on macOS, install
+  Xcode's command-line tools (`xcode-select --install`); on Linux on ARM, and
+  with Python 3.14 on any Linux, `apt-get install gcc zlib1g-dev` or
+  `dnf install gcc zlib-devel`. Conda installs it from bioconda, built for
+  Linux and macOS, on x86-64 and ARM.
 - **macOS with Python 3.14:** pybwa publishes no wheel for it yet. Install
   Xcode's command-line tools (`xcode-select --install`), or use Python 3.13.
 - **macOS on Intel:** biopython has published no Intel wheel since 1.87.

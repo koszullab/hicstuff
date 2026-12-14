@@ -36,6 +36,7 @@ COMMANDS = [
     "filter",
     "iteralign",
     "missview",
+    "nucleosomes",
     "pipeline",
     "rebin",
     "report",

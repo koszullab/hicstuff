@@ -42,6 +42,7 @@ import hicstuff.io as hio
 import hicstuff.iteralign as hci
 import hicstuff.log as hcl
 import hicstuff.mnase as hmn
+import hicstuff.nucleosomes as hnu
 import hicstuff.report as hrep
 import hicstuff.stats as hcs
 from hicstuff import __version__
@@ -1471,7 +1472,37 @@ def _store_metadata(mcool_file, metadata):
             attrs["metadata"] = json.dumps({**(json.loads(stored) or {}), **metadata})
 
 
-def _nucleosome_shift(nucleosome_shift, pairs_file, info_contigs):
+def _has_nucleosome_shift(nucleosome_shift, nuclease, mapping):
+    """Whether a run is shifted to the dyads of its nucleosomes: given a
+    number of bp (mapping mode 5spm alone takes one), or by default or auto,
+    an MNase run in mapping mode 5spm."""
+    if nucleosome_shift in ("default", "auto"):
+        return nuclease == "mnase" and mapping == "5spm"
+    return bool(nucleosome_shift)
+
+
+def _estimate_told(estimate):
+    """What the strand cross-correlation of an estimate that tells no shift
+    told: where it peaks, outside VALID_PEAK, or that it has no peak."""
+    low, high = hmn.VALID_PEAK
+    if estimate.peak is not None:
+        return f"peaks at {estimate.peak} bp, outside {low} to {high} bp"
+    return "has no peak between {} and {} bp".format(*hmn.SEARCH_LAGS)
+
+
+def _write_nucleosomes(pairs_file, shift, info_contigs, files, tmp_dir):
+    """Write the nucleosomes' tracks and calls of a run's final pairs, at its
+    shift (see hicstuff.nucleosomes), and log them in one line."""
+    contigs = pd.read_csv(info_contigs, sep="\t", usecols=[0, 1], dtype={"contig": str})
+    lengths = dict(zip(contigs.contig, contigs.length))
+    with hnu.dyads_from_pairs(pairs_file, shift, lengths, tmp_dir=tmp_dir) as dyads:
+        summary = hnu.write_nucleosomes(
+            dyads, files[hnu.POSITIONS], files[hnu.CALLS], coverage=files[hnu.COVERAGE]
+        )
+    logger.info("%s", summary)
+
+
+def _nucleosome_shift(nucleosome_shift, pairs_file, info_contigs, matrix=True):
     """The nucleosome shift of a run, in bp, logged, and the metadata of its
     cool matrix that records it.
 
@@ -1486,58 +1517,63 @@ def _nucleosome_shift(nucleosome_shift, pairs_file, info_contigs):
         The run's final pairs, of 5' ends.
     info_contigs : str
         The run's contigs file, whose lengths bound the 5' ends.
+    matrix : bool
+        Whether the cool matrix is shifted: the log's ``Nucleosome shift:``
+        line, which hicstuff report reads as the matrix's shift, and the
+        warning of an estimate that tells none, are written then alone.
 
     Returns
     -------
     tuple
-        The shift, and the metadata: nucleosome_shift_bp,
+        The shift; the metadata: nucleosome_shift_bp,
         nucleosome_shift_source (default, auto or user) and, estimated with
         a peak, nucleosome_fragment_length_bp, the lag at which the strand
-        cross-correlation peaks.
+        cross-correlation peaks; and, with auto, the estimate
+        (hicstuff.mnase.ShiftEstimate), else None.
     """
+
+    def log(*args):
+        # hicstuff report reads the line as the shift of the matrix
+        if matrix:
+            logger.info(*args)
+
     if nucleosome_shift == "default":
-        logger.info("Nucleosome shift: %d bp (default for -e mnase -m 5spm).", hmn.DEFAULT_SHIFT)
-        return hmn.DEFAULT_SHIFT, {
+        log("Nucleosome shift: %d bp (default for -e mnase -m 5spm).", hmn.DEFAULT_SHIFT)
+        metadata = {
             "nucleosome_shift_bp": hmn.DEFAULT_SHIFT,
             "nucleosome_shift_source": "default",
         }
+        return hmn.DEFAULT_SHIFT, metadata, None
     if nucleosome_shift != "auto":
-        logger.info("Nucleosome shift: %d bp (given by --nucleosome-shift).", nucleosome_shift)
-        return nucleosome_shift, {
-            "nucleosome_shift_bp": nucleosome_shift,
-            "nucleosome_shift_source": "user",
-        }
+        log("Nucleosome shift: %d bp (given by --nucleosome-shift).", nucleosome_shift)
+        metadata = {"nucleosome_shift_bp": nucleosome_shift, "nucleosome_shift_source": "user"}
+        return nucleosome_shift, metadata, None
     contigs = pd.read_csv(info_contigs, sep="\t", usecols=[0, 1], dtype={"contig": str})
     estimate = hmn.estimate_shift(pairs_file, dict(zip(contigs.contig, contigs.length)))
     metadata = {"nucleosome_shift_bp": estimate.shift, "nucleosome_shift_source": "auto"}
     if estimate.peak is not None:
         metadata["nucleosome_fragment_length_bp"] = estimate.peak
     if estimate.valid:
-        logger.info(
+        log(
             "Nucleosome shift: %d bp (strand cross-correlation peak at %d bp).",
             estimate.shift,
             estimate.peak,
         )
-        return estimate.shift, metadata
-    low, high = hmn.VALID_PEAK
-    told = (
-        f"peaks at {estimate.peak} bp, outside {low} to {high} bp"
-        if estimate.peak is not None
-        else "has no peak between {} and {} bp".format(*hmn.SEARCH_LAGS)
-    )
-    logger.warning(
-        "The strand cross-correlation of the 5' ends of the %d cis pairs %s: the nucleosome "
-        "shift is %d bp, half the 146 bp between the 5' ends of the two reads of a nucleosome, "
-        "which wraps 147 bp.",
-        estimate.pairs,
-        told,
-        estimate.shift,
-    )
-    logger.info(
+        return estimate.shift, metadata, estimate
+    if matrix:
+        logger.warning(
+            "The strand cross-correlation of the 5' ends of the %d cis pairs %s: the nucleosome "
+            "shift is %d bp, half the 146 bp between the 5' ends of the two reads of a "
+            "nucleosome, which wraps 147 bp.",
+            estimate.pairs,
+            _estimate_told(estimate),
+            estimate.shift,
+        )
+    log(
         "Nucleosome shift: %d bp (default, as the strand cross-correlation tells none).",
         estimate.shift,
     )
-    return estimate.shift, metadata
+    return estimate.shift, metadata, estimate
 
 
 def _balancing_args(balancing_args, threads=1):
@@ -2053,6 +2089,7 @@ def full_pipeline(
     report=True,
     sequences=True,
     nucleosome_shift="default",
+    nucleosome_tracks=True,
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -2234,6 +2271,17 @@ def full_pipeline(
         cool matrix (nucleosome_shift_bp, nucleosome_shift_source and
         nucleosome_fragment_length_bp). The pairs files keep the positions as
         aligned, and graal, bg2 and metacool matrices are not shifted.
+    nucleosome_tracks : bool
+        Whether a run with a nucleosome shift writes the tracks and calls of
+        its nucleosomes, from its final pairs, at that shift, whatever its
+        matrix (see hicstuff.nucleosomes): <prefix>.nucleosome_positions.bw,
+        <prefix>.nucleosome_coverage.bw and <prefix>.nucleosomes.bed, in
+        out_dir, or without a prefix nucleosome_positions.bw, … A run
+        without a shift writes none, and neither does a run whose shift auto
+        falls back on the default, without a peak of the strand
+        cross-correlation, as a library without nucleosomes leaves it: the
+        log says so. Existing files are refused when the run starts, unless
+        force is set.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -2451,6 +2499,13 @@ def full_pipeline(
         for path in hrep.report_paths(out_dir, prefix or hrep.UNNAMED):
             if not force and os.path.lexists(path):
                 raise OSError(f"Output file {path} already exists. Use --force to overwrite")
+    # The nucleosomes' tracks and calls, of a run with a nucleosome shift: those
+    # that exist are refused now too
+    nucleosome_files = None
+    if nucleosome_tracks and _has_nucleosome_shift(nucleosome_shift, nuclease, mapping):
+        nucleosome_files = {
+            name: _out_file(name) for name in (hnu.POSITIONS, hnu.COVERAGE, hnu.CALLS)
+        }
     bam1 = _tmp_file("for.bam")
     bam2 = _tmp_file("rev.bam")
     pairs = _tmp_file("valid.pairs")
@@ -2941,15 +2996,32 @@ def full_pipeline(
                 "them on the dyads (--nucleosome-shift)."
             )
         nucleosome_shift = 0
-    shift, shift_metadata = 0, None
-    if nucleosome_shift and mat_fmt == "cool":
-        shift, shift_metadata = _nucleosome_shift(nucleosome_shift, use_pairs, info_contigs)
-    elif nucleosome_shift and mat_fmt != "none":
+    # The shift is resolved for the cool matrix, and for the nucleosomes'
+    # tracks, whatever the matrix: the log's line on it is the matrix's
+    shift, shift_metadata, estimate = 0, None, None
+    if nucleosome_shift and (mat_fmt == "cool" or nucleosome_files is not None):
+        shift, shift_metadata, estimate = _nucleosome_shift(
+            nucleosome_shift, use_pairs, info_contigs, matrix=mat_fmt == "cool"
+        )
+    if nucleosome_shift and mat_fmt not in ("cool", "none"):
         logger.info(
             "The nucleosome shift applies to the cool matrix alone: the %s matrix holds the "
             "contacts of the pairs as aligned.",
             mat_fmt,
         )
+    # The nucleosomes' tracks and calls, from the final pairs, at the shift of
+    # the matrix; none from a library whose strand cross-correlation shows no
+    # nucleosomes
+    if nucleosome_files is not None and shift:
+        if estimate is not None and not estimate.valid:
+            logger.info(
+                "No nucleosome tracks nor calls: the strand cross-correlation of the 5' ends %s, "
+                "as a library without nucleosomes, a bacterium's, leaves it; calls would be "
+                "noise. --nucleosome-shift 73 writes them all the same.",
+                _estimate_told(estimate),
+            )
+        else:
+            _write_nucleosomes(use_pairs, shift, info_contigs, nucleosome_files, tmp_dir)
 
     if mat_fmt == "metacool":
         pairs2metacool(
