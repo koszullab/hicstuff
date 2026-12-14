@@ -4,6 +4,7 @@ import os
 import shutil as su
 from pathlib import Path
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -126,7 +127,11 @@ def test_pipeline_sort_buffer(runner, tmp_path, monkeypatch):
     assert [run["sort_buffer"] for run in runs] == ["2G", "50%"]
     result = runner.invoke(cli, [*args, "--sort-buffer", "2GB"])
     assert result.exit_code == 2
-    assert "Invalid value for '--sort-buffer': Invalid sort buffer size '2GB'" in result.output
+    # Without the colours rich-click gives the option name where it forces
+    # them, as on GitHub Actions
+    assert "Invalid value for '--sort-buffer': Invalid sort buffer size '2GB'" in click.unstyle(
+        result.output
+    )
     assert len(runs) == 2
 
 
