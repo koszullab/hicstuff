@@ -25,7 +25,7 @@ follow [semantic versioning](https://semver.org).
   shift writes its cool map as before, with `cooler cload pairs`. In the API,
   `full_pipeline(nucleosome_shift="default")`, and the module
   `hicstuff.mnase`. See [Micro-C libraries](guides/micro-c.md).
-  ([#154](https://github.com/koszullab/hicstuff/pull/154))
+  ([#154](https://github.com/koszullab/hicstuff/pull/154), [#156](https://github.com/koszullab/hicstuff/pull/156))
 - The report of an MNase run (`-e mnase`) measures its nucleosomes on the 5'
   ends of its final pairs (`-m 5spm`), in the pass that counts its cis and
   trans pairs: the section `mnase` of `report.txt` (the fragment length F at
@@ -54,6 +54,7 @@ follow [semantic versioning](https://semver.org).
   It replaces the lab's R scripts, which called the nucleosomes of one
   chromosome. In the API, the module `hicstuff.nucleosomes`. See
   [File formats](formats.md#nucleosomes).
+  ([#156](https://github.com/koszullab/hicstuff/pull/156))
 - `hicstuff pipeline` writes the tracks and calls of the nucleosomes of a run
   with a nucleosome shift, by default every run with `-e mnase -m 5spm`, from
   its final pairs, at the shift of its map, whatever its matrix:
@@ -66,6 +67,7 @@ follow [semantic versioning](https://semver.org).
   says so, in a line that starts with `No nucleosome tracks nor calls:`. In
   the API, `full_pipeline(nucleosome_tracks=True)`. See
   [Micro-C libraries](guides/micro-c.md#nucleosome-tracks-and-calls).
+  ([#156](https://github.com/koszullab/hicstuff/pull/156))
 
 ### Changed
 
@@ -75,7 +77,7 @@ follow [semantic versioning](https://semver.org).
   it, with a C compiler and the zlib headers (see
   [Installation](installation.md#platforms-that-need-a-compiler)). Conda
   installs it from bioconda, and the Docker image holds bioconda's.
-
+  ([#156](https://github.com/koszullab/hicstuff/pull/156))
 - `hicstuff pipeline -e mnase` (or `dnase`), in any case, names the nuclease in
   the log's header, `enzyme: mnase`, rather than `100`, and so does the
   `enzyme` of the run's report; the line that says it cuts the genome into
@@ -85,7 +87,7 @@ follow [semantic versioning](https://semver.org).
 - `hicstuff pipeline -e mnase -m 5spm` writes its cool map shifted, by 73 bp
   (the default of `--nucleosome-shift`, see Added); `--nucleosome-shift none`
   writes it as before.
-  ([#154](https://github.com/koszullab/hicstuff/pull/154))
+  ([#154](https://github.com/koszullab/hicstuff/pull/154), [#156](https://github.com/koszullab/hicstuff/pull/156))
 - Iterative mapping (`hicstuff pipeline -m iterative`, `hicstuff iteralign`,
   `iterative_align` in `hicstuff.iteralign` and `hicstuff.bwamem`) truncates
   the reads to 40 bp in its first round, rather than 20, then extends them by
