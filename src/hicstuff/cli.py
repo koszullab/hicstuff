@@ -28,6 +28,7 @@ import hicstuff.hicstuff as hcs
 import hicstuff.io as hio
 import hicstuff.iteralign as hci
 import hicstuff.mnase as hmn
+import hicstuff.nucleosomes as hnu
 import hicstuff.pipeline as hpi
 import hicstuff.report as hrep
 import hicstuff.stats as hcstats
@@ -60,7 +61,15 @@ click.rich_click.COMMAND_GROUPS = {
         },
         {
             "name": "Analysis & Visualization",
-            "commands": ["view", "scalogram", "distancelaw", "missview", "stats", "report"],
+            "commands": [
+                "view",
+                "scalogram",
+                "distancelaw",
+                "missview",
+                "nucleosomes",
+                "stats",
+                "report",
+            ],
         },
     ]
 }
@@ -99,6 +108,8 @@ click.rich_click.OPTION_GROUPS = {
                 "--no-sequences",
                 "--no-cleanup",
                 "--nucleosome-shift",
+                "--nucleosome-tracks",
+                "--orientation-maps",
                 "--outdir",
                 "--quality-min",
                 "--remove-centromeres",
@@ -1005,8 +1016,8 @@ class _Binning(click.ParamType):
 
 
 class _NucleosomeShift(click.ParamType):
-    """The --nucleosome-shift of the pipeline: auto, none or a number of bp
-    (see hicstuff.mnase.parse_shift)."""
+    """The --nucleosome-shift of the pipeline: auto, none or a number of bp,
+    or default, its default (see hicstuff.mnase.parse_shift)."""
 
     name = "nucleosome_shift"
 
@@ -1162,15 +1173,33 @@ class _SortBuffer(click.ParamType):
 @click.option("-n", "--no-cleanup", is_flag=True, help="Keep intermediary files.")
 @click.option(
     "--nucleosome-shift",
-    default="auto",
-    show_default=True,
+    default="default",
+    show_default=f"{hmn.DEFAULT_SHIFT} with -e mnase -m 5spm, else none",
     type=_NucleosomeShift(),
     metavar="auto|INT|none",
     help="Move each mate of an MNase library (Micro-C) this many bp towards the dyad of its "
-    "nucleosome, by strand, as the cool matrix is built: auto measures it on the pairs of a "
-    "run with -e mnase and -m 5spm, and shifts nothing in other runs; INT, from 0 to "
+    "nucleosome, by strand, as the cool matrix is built: by default "
+    f"{hmn.DEFAULT_SHIFT} bp in a run with -e mnase and -m 5spm, and nothing in other runs; "
+    "auto measures it on the pairs of such a run; INT, from 0 to "
     f"{hmn.MAX_SHIFT}, needs -m 5spm, whose pairs record the 5' end of each mate. The pairs "
     "files keep the positions as aligned.",
+)
+@click.option(
+    "--nucleosome-tracks/--no-nucleosome-tracks",
+    default=True,
+    show_default=True,
+    help="In a run with a nucleosome shift, write the tracks and calls of its nucleosomes, at "
+    "that shift (see hicstuff nucleosomes): <prefix>.nucleosome_positions.bw, "
+    "<prefix>.nucleosome_coverage.bw and <prefix>.nucleosomes.bed.",
+)
+@click.option(
+    "--orientation-maps/--no-orientation-maps",
+    default=True,
+    show_default=True,
+    help="Beside a cool matrix, write three more, unbalanced, with its bins and resolutions, of "
+    "the pairs of each orientation before --filter (without their PCR duplicates with -D), "
+    "shifted as the matrix is: <prefix>.same_strand.mcool (++ and --), <prefix>.inward.mcool "
+    "(+-) and <prefix>.outward.mcool (-+); .cool for a matrix that is not zoomified.",
 )
 @click.option(
     "-o",
@@ -1274,6 +1303,8 @@ def pipeline(
     aligner_backend,
     nucleosome_shift,
     sort_buffer,
+    nucleosome_tracks,
+    orientation_maps,
 ):
     """Run the full Hi-C pipeline from FASTQ to contact matrix, or to pairs with -M none.
 
@@ -1298,7 +1329,8 @@ def pipeline(
 
     \b
     Example — a Micro-C library, its contacts moved to the dyads of their
-    nucleosomes (--nucleosome-shift auto):
+    nucleosomes, 73 bp from the 5' end of each mate (--nucleosome-shift), and
+    the tracks and calls of its nucleosomes:
 
         hicstuff pipeline -m 5spm -e mnase -b 100 -g ref.fa R1.fq.gz R2.fq.gz
 
@@ -1351,7 +1383,7 @@ def pipeline(
     # A nucleosome shift moves the 5' ends of the mates, which the pairs of
     # mapping mode 5spm alone record. mnase and dnase are turned into chunks of
     # 100 bp by the pipeline, which logs it.
-    if nucleosome_shift not in ("auto", 0) and mapping != "5spm":
+    if nucleosome_shift not in ("default", "auto", 0) and mapping != "5spm":
         raise click.UsageError(hmn.shift_needs_five_prime(nucleosome_shift))
     if outdir is None:
         outdir = os.getcwd()
@@ -1395,6 +1427,8 @@ def pipeline(
             sequences=not no_sequences,
             nucleosome_shift=nucleosome_shift,
             sort_buffer=sort_buffer,
+            nucleosome_tracks=nucleosome_tracks,
+            orientation_maps=orientation_maps,
         )
     except hpi.DefaultMatrixError as error:
         # Found once the genome is read: the default matrix, metacool from
@@ -2059,6 +2093,197 @@ def stats(log_file):
     except IndexError as err:
         raise click.ClickException(str(err)) from err
     hcstats.print_pipeline_stats(pipeline_stats)
+
+
+# ---------------------------------------------------------------------------
+# nucleosomes
+# ---------------------------------------------------------------------------
+
+
+class _TrackShift(click.ParamType):
+    """The --nucleosome-shift of hicstuff nucleosomes: auto, or a number of
+    bp from 1 to hicstuff.mnase.MAX_SHIFT."""
+
+    name = "nucleosome_shift"
+
+    def convert(self, value, param, ctx):
+        try:
+            shift = hmn.parse_shift(value)
+        except ValueError:
+            shift = None
+        if shift == "default":
+            return hmn.DEFAULT_SHIFT
+        if shift == "auto" or (isinstance(shift, int) and shift >= 1):
+            return shift
+        self.fail(
+            f"The nucleosome shift is auto or a number of bp from 1 to {hmn.MAX_SHIFT}, "
+            f"not {value!r}: the dyads of the nucleosomes are the 5' ends moved that far.",
+            param,
+            ctx,
+        )
+
+
+class _FragmentSizes(click.ParamType):
+    """The --fragment-sizes of hicstuff nucleosomes: MIN,MAX, in bp."""
+
+    name = "fragment_sizes"
+
+    def convert(self, value, param, ctx):
+        if isinstance(value, tuple):
+            return value
+        try:
+            low, high = (int(part) for part in str(value).split(","))
+        except ValueError:
+            low = high = None
+        if low is None or high is None or not 1 <= low <= high:
+            self.fail(
+                f"The fragment sizes are MIN,MAX, in bp, with 1 <= MIN <= MAX: not {value!r}.",
+                param,
+                ctx,
+            )
+        return low, high
+
+
+def _estimated_shift(pairs_file):
+    """The shift of the 5' ends of a pairs file, estimated
+    (hicstuff.mnase.estimate_shift); a ClickException if the strand
+    cross-correlation tells none."""
+    estimate = hmn.estimate_shift(pairs_file)
+    if estimate.valid:
+        logger.info(
+            "Nucleosome shift: %d bp (strand cross-correlation peak at %d bp).",
+            estimate.shift,
+            estimate.peak,
+        )
+        return estimate.shift
+    raise click.ClickException(
+        f"The strand cross-correlation of the 5' ends of the {estimate.pairs} cis pairs "
+        f"{hpi._estimate_told(estimate)}: it tells no nucleosome shift, as a library without "
+        "nucleosomes, a bacterium's, leaves it. Leave out --nucleosome-shift for the default, "
+        f"{hmn.DEFAULT_SHIFT} bp, or give one."
+    )
+
+
+@cli.command("nucleosomes")
+@click.option(
+    "--pairs",
+    "pairs_file",
+    default=None,
+    metavar="FILE",
+    help="A pairs file of 5' ends, plain or gzipped, as hicstuff pipeline -m 5spm writes it: the "
+    "final pairs of a Micro-C run. Each mate, of cis and trans pairs, gives a dyad.",
+)
+@click.option(
+    "--bam",
+    default=None,
+    metavar="FILE",
+    help="A BAM file of paired-end MNase-seq reads: the forward mate of each proper pair gives "
+    "its fragment, and its centre a dyad.",
+)
+@click.option(
+    "-o", "--outdir", required=True, metavar="DIR", help="Output directory, made if missing."
+)
+@click.option("-P", "--prefix", required=True, metavar="STR", help="Prefix of the output files.")
+@click.option(
+    "--nucleosome-shift",
+    default=None,
+    type=_TrackShift(),
+    metavar="INT|auto",
+    show_default=str(hmn.DEFAULT_SHIFT),
+    help="With --pairs: how far the 5' end of each mate is moved along its strand to the dyad "
+    f"of its nucleosome, in bp, from 1 to {hmn.MAX_SHIFT}, as hicstuff pipeline "
+    "--nucleosome-shift; auto measures it on the pairs. To match the map of a run, give the "
+    "shift of its log's 'Nucleosome shift:' line, or of its cool's nucleosome_shift_bp.",
+)
+@click.option(
+    "--fragment-sizes",
+    default=None,
+    type=_FragmentSizes(),
+    metavar="MIN,MAX",
+    show_default="{},{}".format(*hnu.FRAGMENT_SIZES),
+    help="With --bam: the fragments kept, from MIN to MAX bp, both included.",
+)
+@click.option(
+    "--coverage/--no-coverage",
+    default=None,
+    show_default="on with --pairs, off with --bam",
+    help="Write the coverage track, of the DNA the nucleosomes protect.",
+)
+@click.option(
+    "-T",
+    "--tmpdir",
+    default=None,
+    metavar="DIR",
+    help="Temporary directory, for the dyads of a large pairs file (default: the system's).",
+)
+@click.option("-F", "--force", is_flag=True, help="Overwrite existing output files.")
+def nucleosomes(
+    pairs_file, bam, outdir, prefix, nucleosome_shift, fragment_sizes, coverage, tmpdir, force
+):
+    """Call nucleosomes, and write their positions and coverage, from Micro-C pairs or MNase-seq fragments.
+
+    From the pairs of a Micro-C library, which must hold the 5' ends of the
+    mates (-m 5spm), each mate moved along its strand by the nucleosome shift
+    gives a dyad; from the BAM file of a paired-end MNase-seq library, each
+    fragment of a nucleosome's size gives one, at its centre. It writes, in
+    OUTDIR: <prefix>.nucleosome_positions.bw, each dyad spread over 40 bp;
+    <prefix>.nucleosome_coverage.bw, the DNA each nucleosome protects; both in
+    counts per million dyads, at 1 bp; and <prefix>.nucleosomes.bed, the
+    nucleosomes called, with their scores. hicstuff pipeline writes them for
+    a Micro-C run.
+
+    \b
+    Example — the nucleosomes of a Micro-C run, at its shift, 73 bp:
+
+        hicstuff nucleosomes --pairs out/sample.valid_idx_pcrfree.pairs.gz \\
+            -o out/ -P sample
+
+    \b
+    Example — the nucleosomes of an MNase-seq library, of 130 to 200 bp:
+
+        hicstuff nucleosomes --bam sample.bam -o out/ -P sample
+    """
+    if (pairs_file is None) == (bam is None):
+        raise click.UsageError("Give the pairs of a Micro-C library (--pairs), or a BAM (--bam).")
+    if bam is not None and nucleosome_shift is not None:
+        raise click.UsageError(
+            "--nucleosome-shift moves the 5' ends of the mates of --pairs: the fragments of a "
+            "BAM give their dyads at their centres."
+        )
+    if pairs_file is not None and fragment_sizes is not None:
+        raise click.UsageError("--fragment-sizes keeps the fragments of a --bam, not of --pairs.")
+    for path in (pairs_file, bam):
+        if path is not None and not os.path.isfile(path):
+            raise click.UsageError(f"No such file: {path}")
+    files = hnu.output_paths(outdir, prefix)
+    if coverage is None:
+        coverage = pairs_file is not None
+    written = [files[hnu.POSITIONS], files[hnu.CALLS]] + ([files[hnu.COVERAGE]] if coverage else [])
+    existing = [path for path in written if os.path.lexists(path)]
+    if existing and not force:
+        raise click.ClickException(
+            f"Output files exist already: {', '.join(existing)}. Use --force to overwrite them."
+        )
+    os.makedirs(outdir, exist_ok=True)
+    if pairs_file is not None:
+        shift = hmn.DEFAULT_SHIFT if nucleosome_shift is None else nucleosome_shift
+        if shift == "auto":
+            shift = _estimated_shift(pairs_file)
+        try:
+            dyads = hnu.dyads_from_pairs(pairs_file, shift, tmp_dir=tmpdir)
+        except ValueError as err:
+            raise click.ClickException(str(err)) from err
+    else:
+        dyads = hnu.dyads_from_bam(bam, fragment_sizes or hnu.FRAGMENT_SIZES, tmp_dir=tmpdir)
+    with dyads:
+        summary = hnu.write_nucleosomes(
+            dyads,
+            files[hnu.POSITIONS],
+            files[hnu.CALLS],
+            coverage=files[hnu.COVERAGE] if coverage else None,
+        )
+    logger.info("%s", summary)
+    logger.info("Written: %s", ", ".join(written))
 
 
 # ---------------------------------------------------------------------------

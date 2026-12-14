@@ -36,6 +36,7 @@ COMMANDS = [
     "filter",
     "iteralign",
     "missview",
+    "nucleosomes",
     "pipeline",
     "rebin",
     "report",
@@ -405,9 +406,10 @@ def test_pipeline_binned_metacool_matrix(runner, options, tmp_path):
 
 
 def test_pipeline_bed_binned_cool_matrix(runner, tmp_path):
-    """-M cool with a BED file of bins writes one balanced cool matrix: -z
-    left to its default is ignored, and -z true is a usage error, before the
-    run starts, with -M cool and without -M."""
+    """-M cool with a BED file of bins writes one balanced cool matrix, and
+    its orientation maps, not balanced: -z left to its default is ignored,
+    and -z true is a usage error, before the run starts, with -M cool and
+    without -M."""
     bed = _bins_file(tmp_path)
     refused = tmp_path / "refused"
     for matrix in (["-M", "cool"], []):
@@ -424,8 +426,15 @@ def test_pipeline_bed_binned_cool_matrix(runner, tmp_path):
         runner, *_WITHOUT_MATRIX, "-M", "cool", "-b", bed, "-o", out_dir, "test_data/valid.pairs"
     )
     matrices = sorted(path.name for path in out_dir.iterdir() if "cool" in path.suffix)
-    assert matrices == ["abs_fragments_contacts_weighted.cool"]
+    assert matrices == [
+        "abs_fragments_contacts_weighted.cool",
+        "abs_fragments_contacts_weighted.inward.cool",
+        "abs_fragments_contacts_weighted.outward.cool",
+        "abs_fragments_contacts_weighted.same_strand.cool",
+    ]
     assert "weight" in cooler.Cooler(str(out_dir / matrices[0])).bins().columns
+    for orientation_map in matrices[1:]:
+        assert "weight" not in cooler.Cooler(str(out_dir / orientation_map)).bins().columns
 
 
 @pytest.mark.parametrize(

@@ -58,8 +58,21 @@ hpi.full_pipeline(
 
 `full_pipeline` turns `mnase` and `dnase`, in any case, into chunks of 100 bp,
 as the command does, and its log's header names the nuclease;
-`nucleosome_shift` is `--nucleosome-shift` (see
-[Micro-C libraries](micro-c.md)). Several pairs of FASTQ files are lists of
+`nucleosome_shift` is `--nucleosome-shift`, `"default"` by default, and
+`nucleosome_tracks` is `--nucleosome-tracks/--no-nucleosome-tracks` (see
+[Micro-C libraries](micro-c.md)). `hicstuff.nucleosomes` writes the
+nucleosomes of a pairs file or a BAM file, as `hicstuff nucleosomes` does:
+
+```python
+import hicstuff.nucleosomes as hnu
+
+files = hnu.output_paths("out", "sample")
+with hnu.dyads_from_pairs("out/sample.valid_idx_pcrfree.pairs.gz", 73) as dyads:
+    summary = hnu.write_nucleosomes(
+        dyads, files[hnu.POSITIONS], files[hnu.CALLS], coverage=files[hnu.COVERAGE]
+    )
+print(summary)  # Nucleosomes: … dyads, … called (… per kb, spacing … bp), h = 73 bp
+``` Several pairs of FASTQ files are lists of
 paths, the R1 files in `input1` and the R2 files in `input2`, in the same
 order: `full_pipeline` does not split commas or expand patterns, which
 `split_inputs` does as the command does.

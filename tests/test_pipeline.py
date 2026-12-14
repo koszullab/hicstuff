@@ -593,7 +593,11 @@ def test_failed_balancing_does_not_stop_the_pipeline(tmp_path, caplog):
         binning=1000,
         balancing_args=f"--blacklist {blacklist}",
     )
-    (mcool,) = out_dir.glob("*.mcool")
+    # The run writes its orientation maps too, which it does not balance
+    assert sorted(path.name for path in out_dir.glob("*.mcool")) == _cool_matrices(
+        "abs_fragments_contacts_weighted", ".mcool"
+    )
+    mcool = out_dir / "abs_fragments_contacts_weighted.mcool"
     paths = cooler.fileops.list_coolers(str(mcool))
     for path in paths:
         assert "weight" not in cooler.Cooler(f"{mcool}::{path}").bins().columns
@@ -1489,6 +1493,17 @@ def _run_from_pairs(tmp_path, name, **kwargs):
     return out_dir
 
 
+#: The orientation maps of a run's cool matrix, after its prefix
+ORIENTATION_MAPS = ("same_strand", "inward", "outward")
+
+
+def _cool_matrices(stem, extension=".cool"):
+    """The names of a run's cool matrix, of stem and extension, and of its
+    orientation maps beside it, sorted."""
+    names = [stem + extension, *(f"{stem}.{name}{extension}" for name in ORIENTATION_MAPS)]
+    return sorted(names)
+
+
 def _outputs(out_dir):
     """The files that a run wrote in out_dir, but its log and its report,
     which describe the run, by name: the contents of a compressed one
@@ -1508,24 +1523,25 @@ def _outputs(out_dir):
         (
             None,
             ["fragments_list.txt", "info_contigs.txt", "valid_idx.pairs.gz"],
-            "abs_fragments_contacts_weighted.cool",
+            "abs_fragments_contacts_weighted",
         ),
         (
             "sample",
             ["sample.chr.tsv", "sample.frags.tsv", "sample.valid_idx.pairs.gz"],
-            "sample.cool",
+            "sample",
         ),
     ],
 )
 def test_full_pipeline_without_matrix(prefix, written, matrix, tmp_path, caplog):
     """--matrix none writes no matrix: the run ends with its pairs file,
     which, with the fragments and contigs tables, is what a run that writes
-    the cool matrix writes too, with or without a prefix."""
+    the cool matrix writes too, beside the matrix and its orientation maps,
+    with or without a prefix."""
     caplog.set_level(logging.INFO)
     with_cool = _outputs(_run_from_pairs(tmp_path, "cool", mat_fmt="cool", prefix=prefix))
     without = _outputs(_run_from_pairs(tmp_path, "none", mat_fmt="none", prefix=prefix))
     assert sorted(without) == written
-    assert sorted(set(with_cool) - set(without)) == [matrix]
+    assert sorted(set(with_cool) - set(without)) == _cool_matrices(matrix)
     assert without == {name: with_cool[name] for name in without}
     assert "No matrix (--matrix none): the run ends with its pairs file." in caplog.text
     assert re.search(r"Pairs generated after \d+h \d+m \d+s", caplog.text)
@@ -1784,7 +1800,9 @@ def _contacts(path):
 def test_full_pipeline_metacool_matrix(prefix, matrix, tmp_path):
     """--matrix metacool writes a metacool matrix, with metacooler: the bins
     of the cool matrix, one per fragment, and its contacts. The other outputs
-    are those of the cool run, byte for byte, with or without a prefix.
+    are those of the cool run, byte for byte, but the orientation maps of its
+    cool matrix, which a metacool run does not write, with or without a
+    prefix.
     metacooler checks the file, which cooler reads too; its contigs are not
     yet assigned to genomes, the run's command is stored as the one that made
     it, and the enzyme as that of the library."""
@@ -1792,7 +1810,7 @@ def test_full_pipeline_metacool_matrix(prefix, matrix, tmp_path):
     cmd = "hicstuff pipeline -M metacool -S pairs"
     meta_dir = _run_from_pairs(tmp_path, "meta", mat_fmt="metacool", prefix=prefix, cmd=cmd)
     with_cool, with_metacool = _outputs(cool_dir), _outputs(meta_dir)
-    assert sorted(set(with_cool) ^ set(with_metacool)) == [f"{matrix}.cool", f"{matrix}.metacool"]
+    assert set(with_cool) ^ set(with_metacool) == {*_cool_matrices(matrix), f"{matrix}.metacool"}
     common = set(with_cool) & set(with_metacool)
     assert {name: with_metacool[name] for name in common} == {
         name: with_cool[name] for name in common
@@ -1836,13 +1854,17 @@ def test_full_pipeline_metacool_matrix_excludes_contigs(tmp_path):
     ],
 )
 def test_full_pipeline_default_matrix(many, kwargs, written, tmp_path, caplog, monkeypatch):
-    """Without a matrix format, the run writes a cool matrix, or, from
-    MANY_CONTIGS contigs in the matrix (those that --size and --exclude keep),
-    a metacool matrix, and warns of it: test_data's genome has two contigs."""
+    """Without a matrix format, the run writes a cool matrix, with its
+    orientation maps, or, from MANY_CONTIGS contigs in the matrix (those that
+    --size and --exclude keep), a metacool matrix, and warns of it: test_data's
+    genome has two contigs."""
     monkeypatch.setattr(hpi, "MANY_CONTIGS", many)
     out_dir = _run_from_pairs(tmp_path, "run", **kwargs)
-    matrices = [path.name for path in out_dir.iterdir() if path.suffix in (".cool", ".metacool")]
-    assert matrices == [f"abs_fragments_contacts_weighted.{written}"]
+    matrices = sorted(
+        path.name for path in out_dir.iterdir() if path.suffix in (".cool", ".metacool")
+    )
+    stem = "abs_fragments_contacts_weighted"
+    assert matrices == (_cool_matrices(stem) if written == "cool" else [f"{stem}.metacool"])
     n_contigs = 1 if kwargs else 2
     default_warnings = [
         message
@@ -1965,7 +1987,8 @@ def test_full_pipeline_metacool_matrix_of_contigs(tmp_path):
 @pytest.mark.parametrize("mat_fmt", ["cool", "metacool"])
 def test_full_pipeline_bins_on_the_contigs_of_the_matrix(mat_fmt, kwargs, tmp_path):
     """The bins of a BED file, or of a bin size, on the contigs that --exclude
-    or --size leaves out are left out of the matrix, with their contacts."""
+    or --size leaves out are left out of the matrix, with their contacts, and
+    out of the orientation maps of the cool matrix."""
     if mat_fmt == "cool" and isinstance(kwargs.get("exclude"), list):
         pytest.skip("the cool matrix reads comma-separated contigs to exclude only")
     for binning in (_bed(tmp_path / "bins.bed", UNEVEN_BINS), 5000):
@@ -1977,9 +2000,16 @@ def test_full_pipeline_bins_on_the_contigs_of_the_matrix(mat_fmt, kwargs, tmp_pa
             zoomify=False,
             **kwargs,
         )
-        (matrix,) = [path for path in out_dir.iterdir() if path.suffix in (".cool", ".metacool")]
-        assert {chrom for chrom, _, _ in _bins(matrix)} == {"seq1"}
-        assert {pair[0][0] for pair in _contacts(matrix)} == {"seq1"}
+        matrices = sorted(
+            path for path in out_dir.iterdir() if path.suffix in (".cool", ".metacool")
+        )
+        stem = "abs_fragments_contacts_weighted"
+        assert [path.name for path in matrices] == (
+            _cool_matrices(stem) if mat_fmt == "cool" else [f"{stem}.metacool"]
+        )
+        for matrix in matrices:
+            assert {chrom for chrom, _, _ in _bins(matrix)} == {"seq1"}
+            assert {pair[0][0] for pair in _contacts(matrix)} == {"seq1"}
 
 
 def test_full_pipeline_bed_binned_cool_matrix(tmp_path):

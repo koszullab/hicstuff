@@ -85,12 +85,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # macOS has no apt: there, the tests that need a program skip.
+      # macOS has no apt: there, the tests that need a program skip. zlib's
+      # headers build pyBigWig, which has wheels for Linux on x86-64 alone, to
+      # Python 3.13; macOS builds it with Xcode's.
       - name: The programs the tests run
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bowtie2 bwa minimap2 samtools tabix
+          sudo apt-get install -y --no-install-recommends bowtie2 bwa minimap2 samtools tabix zlib1g-dev
 
       - name: What the next Python builds with
         if: matrix.apt
@@ -177,10 +179,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # zlib's headers build pyBigWig where it has no wheel (Python 3.14)
       - name: The programs the tests run
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bowtie2 bwa minimap2 samtools tabix
+          sudo apt-get install -y --no-install-recommends bowtie2 bwa minimap2 samtools tabix zlib1g-dev
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -225,6 +228,14 @@ jobs:
       - name: The wheel
         run: python -m pip wheel --no-deps --wheel-dir dist .
 
+      # pyBigWig is built from source where it has no wheel: with a C compiler
+      # and zlib's headers, which Linux on ARM may lack; macOS has Xcode's.
+      - name: What pyBigWig builds with
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc zlib1g-dev
+
       # Fails if a dependency has no wheel in any version the package allows.
       - name: Installed from wheels, in a fresh environment
         env:
@@ -236,6 +247,8 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then platform="$arch-apple-darwin"; else platform="$arch-manylinux"; fi
           source_builds=()
           case "$platform-$PYTHON" in *-apple-darwin-3.14) source_builds+=(--no-binary pybwa) ;; esac
+          # pyBigWig has wheels for Linux on x86-64 alone, to Python 3.13
+          case "$platform-$PYTHON" in x86_64-manylinux-3.1[0-3]) ;; *) source_builds+=(--no-binary pybigwig) ;; esac
           "$RUNNER_TEMP/venv/bin/pip" install --only-binary :all: "${source_builds[@]}" dist/*.whl
 
       - name: Every command answers --help, and hicstuff --version, with nothing on PATH
@@ -296,6 +309,8 @@ jobs:
               allowed=()
               case "$platform-$python" in *-apple-darwin-3.14) allowed+=(pybwa) ;; esac
               case "$platform-$python" in x86_64-apple-darwin-*) allowed+=(biopython) ;; esac
+              # pyBigWig has wheels for Linux on x86-64 alone, to Python 3.13
+              case "$platform-$python" in x86_64-manylinux_2_28-3.1[0-3]) ;; *) allowed+=(pybigwig) ;; esac
               wheels=(--only-binary :all: -c "$pins" "${target[@]}" -o "$pins.wheels")
               if ! uv pip compile --quiet "${target[@]}" -o "$pins"; then
                 echo "FAILED  $cell: the dependencies do not resolve"

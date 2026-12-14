@@ -107,10 +107,47 @@ every resolution of a `.mcool` (`cooler info --metadata`):
 | Key | Value |
 |---|---|
 | `nucleosome_shift_bp` | The shift, in bp: each mate on the forward strand was moved this much downstream, each on the reverse strand upstream |
-| `nucleosome_shift_source` | `auto`, estimated from the run's pairs, or `user`, given by `--nucleosome-shift` |
+| `nucleosome_shift_source` | `default`, the default of a run with `-e mnase` and `-m 5spm`, 73 bp; `auto`, estimated from the run's pairs (`--nucleosome-shift auto`); or `user`, given by `--nucleosome-shift` |
 | `nucleosome_fragment_length_bp` | With `auto`: F, the lag in bp at which the strand cross-correlation of the 5' ends peaks, of which the shift is half; the shift is 73 bp when F is outside 100 to 200 bp. Left out without a peak |
 
 The cool map of a run without a shift has none of these keys.
+
+### Orientation maps { #orientation-maps }
+
+Beside its cool map, a run writes three more, unless
+`--no-orientation-maps`: the maps of the pairs of each orientation, as the
+pairs file records the strands of their mates, the mate first in the genome
+first.
+
+| File | Its pairs |
+|---|---|
+| `<prefix>.same_strand.mcool` | `++` and `--`: the two mates face the same way |
+| `<prefix>.inward.mcool` | `+-`: the mates face each other |
+| `<prefix>.outward.mcool` | `-+`: the mates face away from each other |
+
+- They have the bins of the cool map, and its resolutions: a `.mcool` for a
+  zoomified map, a `.cool` otherwise, one bin per fragment or the bins of
+  `--binning`. Without `--prefix`, they are named after the map:
+  `abs_fragments_contacts_weighted.same_strand.mcool`, …
+- They are not balanced: they hold raw counts, without a `weight` column.
+- They hold the pairs before `--filter`, without their PCR duplicates with
+  `-D`: the three together hold every pair of the map, and those that
+  `--filter` removed from it, the uncuts (`+-` pairs closer than its
+  threshold), the loops (`-+` pairs, likewise) and the weirds (`++` and `--`
+  pairs within one fragment).
+- A run shifted to the dyads of its nucleosomes (`--nucleosome-shift`, see
+  [Micro-C libraries](guides/micro-c.md)) shifts them as its map. A pair stays
+  in the map of its orientation as sequenced, even where its mates cross once
+  shifted.
+- Their metadata hold their orientation, `orientation`: `++,--`, `+-` or
+  `-+`, beside the nucleosome shift of the run's map.
+
+graal, bg2, metacool and `--matrix none` runs write none. The log gives them in
+one line, here of a Hi-C run with `--filter -D`: `Orientation maps, unbalanced,
+of the pairs before --filter, without their 743 PCR duplicates:
+sample.same_strand.mcool (28781 pairs), sample.inward.mcool (21606 pairs),
+sample.outward.mcool (13751 pairs).`, or `of the final pairs` without
+`--filter`.
 
 ## metacool
 
@@ -220,6 +257,95 @@ of the genome.
 150000 238000 114000
 ```
 
+## Nucleosomes
+
+The nucleosomes of a library, which `hicstuff nucleosomes` writes, and
+`hicstuff pipeline` for a run with a nucleosome shift (a Micro-C library, `-e
+mnase -m 5spm`), in its output directory: two bigWig tracks and a BED file,
+named after the prefix (`<prefix>.nucleosome_positions.bw`, …), or without
+one, in a run without a prefix (`nucleosome_positions.bw`, …). See
+[Micro-C libraries](guides/micro-c.md#nucleosome-tracks-and-calls).
+Coordinates are 0-based, intervals half-open, as in the BED file.
+
+### The dyads
+
+Each nucleosome is read where its dyad, the centre of the DNA it wraps, is
+estimated:
+
+- **from the pairs of a Micro-C library** (5' ends, `-m 5spm`): every mate of
+  every pair, cis or trans, of the final pairs (without their PCR duplicates,
+  if the run removed them). The dyad of a mate whose 1-based 5' end is `pos`
+  is `(pos - 1) + h` on the forward strand and `(pos - 1) - h` on the
+  reverse strand, clipped to `[0, length - 1]`, h being the nucleosome
+  shift: 73 bp by default, the shift of the run's map;
+- **from the BAM file of a paired-end MNase-seq library:** each fragment
+  once, from the forward mate of its proper pair (flag 0x2), primary, mapped,
+  neither a duplicate (0x400) nor QC-failed (0x200), whose template length
+  `L` is positive and within `--fragment-sizes` (130 to 200 bp, both
+  included), as deepTools' `bamCoverage --MNase` reads it. Its fragment is
+  `[start, start + L)`, from its reference start, and its dyad
+  `start + (L - 1) // 2`: the central base of an odd fragment, the left one of
+  the two central bases of an even one.
+
+### `nucleosome_positions.bw` and `nucleosome_coverage.bw`
+
+Two tracks at 1 bp, in counts per million dyads (CPM): each dyad adds 10^6 /
+N, N being the dyads of the library, to each bp it covers. They are written
+in runs of equal value, zeros left out, and hold every chromosome of the
+pairs file's `#chromsize` lines (of the run's contigs, for the pipeline), or of
+the BAM's header, whatever `--exclude`.
+
+| Track | Each dyad covers | Sums to |
+|---|---|---|
+| `nucleosome_positions.bw` | `[d - 20, d + 20)`: 40 bp centred on it, the "fragments shrunk to 40 bp" of MNase-seq | 40 × 10^6 |
+| `nucleosome_coverage.bw` | The DNA its nucleosome protects. For a Micro-C mate whose 5' end, 0-based, is p: `[p, p + 2h + 1)` on the forward strand, `[p - 2h, p + 1)` on the reverse strand, the 2h + 1 bp about its dyad, 147 bp at the default shift. For an MNase-seq fragment, the fragment | (2h + 1) × 10^6 for Micro-C |
+
+Each interval is clipped to its chromosome, so that a track sums to a little
+less when dyads lie near the ends of the chromosomes. `hicstuff nucleosomes
+--bam` writes no coverage track by default.
+
+### `nucleosomes.bed`
+
+The nucleosomes called, BED6+4: a first line, commented, naming the columns,
+a second saying what the dyads are, `#nucleosome_shift_bp=73` for pairs, or
+`#fragment_sizes_bp=130,200` for a BAM, then a line per call, in the order of
+the chromosomes (of the pairs file's `#chromsize` lines, or of the BAM's
+header), then of the dyad.
+
+```text
+#chrom	start	end	name	score	strand	signal	prominence	peak_to_flank	fuzziness
+#nucleosome_shift_bp=73
+IV	866041	866044	nuc1234	187	.	21.4	8.73	1.87	62
+```
+
+| Column | Content |
+|---|---|
+| `chrom` | The chromosome |
+| `start`, `end` | 3 bp centred on the dyad p, `[p - 1, p + 2)`, clipped to the chromosome |
+| `name` | `nuc1`, `nuc2`, … in the order of the file |
+| `score` | `min(1000, round(100 × peak_to_flank))`, 0 when it is `NA` |
+| `strand` | `.` |
+| `signal` | The positions track at the dyad, in CPM |
+| `prominence` | The prominence of the peak of the smoothed counts at the dyad (below), in dyads: its height over the higher of the lowest points on either side before a higher peak, within 1 kb |
+| `peak_to_flank` | The mean of the positions track over `[p - 5, p + 5)`, over its mean over `[p - 73, p - 63)` and `[p + 63, p + 73)`, the outer 10 bp at each end of the 147 bp a nucleosome wraps; `NA` when the flanks are 0. It is the `nuc_score` of the R scripts the calls replace |
+| `fuzziness` | The width of the peak of the smoothed counts at half its prominence, in bp: a well-positioned nucleosome has a narrow peak |
+
+The calls are the peaks of the counts of dyads at each bp of a chromosome,
+raw, smoothed with a Gaussian of 15 bp (standard deviation; zeros beyond the
+chromosome): its local maxima, a plateau at its middle, of which the highest
+of those closer than 100 bp is kept, the first of peaks as high. Every peak is
+kept, whatever its scores: filter on them. A chromosome is called in windows
+of 1 Mb that read 2 kb on either side, so that memory does not grow with its
+length; the calls are those of the whole chromosome at once.
+
+To read it in R, `read.table(f, comment.char = "#", col.names = c("chrom",
+"start", "end", "name", "score", "strand", "signal", "prominence",
+"peak_to_flank", "fuzziness"))`, or with rtracklayer, as a BED file with
+`extraCols = c(signal = "numeric", prominence = "numeric", peak_to_flank =
+"numeric", fuzziness = "numeric")`; the footprint of each nucleosome is then
+`resize(x, 147, fix = "center")`. In Python, `pandas.read_csv(f, sep="\t",
+comment="#", header=None)`.
+
 ## Log
 
 `hicstuff_<date>.log`, in the output directory of a run: a header, then one
@@ -252,9 +378,17 @@ names the nuclease in lower case, the line after the header the 100 bp chunks
 it cuts the genome into (`Enzyme is 'mnase', setting chunk size to 100 bp.`).
 A run whose cool map is shifted to the dyads of its nucleosomes logs the
 shift, and where it comes from, before it builds the map:
-`Nucleosome shift: 73 bp (strand cross-correlation peak at 146 bp).`, or
-`(given by --nucleosome-shift)`, or, without a peak between 100 and 200 bp,
-`(default, as the strand cross-correlation tells none)`. The run's first lines, after the header, say that it
+`Nucleosome shift: 73 bp (default for -e mnase -m 5spm).`, by default; or
+`(given by --nucleosome-shift)`; or, with `--nucleosome-shift auto`,
+`(strand cross-correlation peak at 146 bp)`, or, without a peak between 100
+and 200 bp, `(default, as the strand cross-correlation tells none)`. A run
+with a nucleosome shift writes the tracks and calls of its nucleosomes
+([below](#nucleosomes)), and gives them in one line, whatever its map:
+`Nucleosomes: 46010954 dyads, 70621 called (5.8 per kb, spacing 162 bp), h = 73 bp`:
+the dyads, two per final pair; the nucleosomes called, and their number per kb
+of the genome; their spacing; and the shift. With `--nucleosome-shift auto`
+and no peak, it writes none, and says why in the line that starts with
+`No nucleosome tracks nor calls:`. The run's first lines, after the header, say that it
 infers its enzymes from its first reads, then what the reads told: the
 enzymes, and for each the reads with its ligation junction and those that
 start at its cut site; or the strongest of the enzymes tested, with a warning,
@@ -348,7 +482,7 @@ mapped_reads_pct    89.38
 | `mnase` | | | For a run given `--enzyme mnase`: the nucleosomes of its final pairs, measured on their 5' ends (mapping mode `5spm`), in the pass that counts them; with the other modes, `five_prime` alone, the others `NA`. See [Micro-C libraries](guides/micro-c.md#the-report) | |
 | | `five_prime` | | `true` when the pairs record the 5' end of each mate: the header's `aligner` is `bwa mem -5SPM` | |
 | | `nucleosome_shift_bp` | bp | The shift of the run's cool matrix, from its log (`Nucleosome shift: …`), or else from its metadata; `NA` for a matrix not shifted | |
-| | `nucleosome_shift_source` | | `auto`, estimated, or `user`, given by `--nucleosome-shift` | |
+| | `nucleosome_shift_source` | | `default`, the default of `-e mnase -m 5spm` (73 bp); `auto`, estimated (`--nucleosome-shift auto`), or the 73 bp it falls back on without a peak; or `user`, given by `--nucleosome-shift` | |
 | | `correlation_pairs` | pairs | The cis pairs the strand cross-correlation is measured on: all of them, up to 5 million, drawn from a hash of the names of their reads | |
 | | `nucleosome_fragment_length_bp` | bp | F, the lag from 80 to 220 bp at which the strand cross-correlation of the 5' ends peaks: the length of DNA a nucleosome protects, less one | |
 | | `curves_shift_bp` | bp | The shift of the curves `_shifted` of `mnase_orientation_ps`: `nucleosome_shift_bp`, or else half of F (73 bp for an F outside 100 to 200 bp) | |

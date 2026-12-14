@@ -7,8 +7,9 @@ the 5' end of a mate, as mapping mode 5spm records it, is h bp from the dyad
 of its nucleosome, the centre of the DNA it protects: downstream of a mate on
 the forward strand (``+``), upstream of one on the reverse strand (``-``).
 
-- :func:`parse_shift` reads ``--nucleosome-shift``: ``auto``, ``none`` or a
-  number of bp.
+- :func:`parse_shift` reads ``--nucleosome-shift``: ``default``, its
+  default (DEFAULT_SHIFT for an MNase run in mapping mode 5spm, none in other
+  runs), ``auto``, ``none`` or a number of bp.
 - :func:`estimate_shift` measures h from a pairs file of 5' ends: the strand
   cross-correlation (:func:`strand_cross_correlation`) peaks at F, the
   distance between the 5' ends of the reads on either strand of a
@@ -42,9 +43,10 @@ NUCLEASE_CHUNK = 100
 
 #: The largest shift ``--nucleosome-shift`` takes, in bp.
 MAX_SHIFT = 200
-#: The shift when the strand cross-correlation does not tell one: half of
-#: 146 bp, the distance between the 5' ends of the two reads of a nucleosome,
-#: which wraps 147 bp: they are its first and last bases.
+#: The shift of an MNase run in mapping mode 5spm by default, and when the
+#: strand cross-correlation does not tell one: half of 146 bp, the distance
+#: between the 5' ends of the two reads of a nucleosome, which wraps 147 bp:
+#: they are its first and last bases.
 DEFAULT_SHIFT = 73
 #: The lags searched for F, in bp. The lags below hold a spike from the cuts
 #: that both strands share, between nucleosomes, which is not theirs.
@@ -83,13 +85,16 @@ def parse_shift(value):
     Parameters
     ----------
     value : str or int or None
-        ``auto``, ``none`` (or None), in any case, or a number of bp from 0 to
-        MAX_SHIFT: an int, or its digits.
+        ``default``, ``auto``, ``none`` (or None), in any case, or a number of
+        bp from 0 to MAX_SHIFT: an int, or its digits. ``default`` is the
+        default of ``--nucleosome-shift``, which the pipeline resolves run by
+        run: DEFAULT_SHIFT for an MNase run in mapping mode 5spm, none in
+        other runs.
 
     Returns
     -------
     str or int
-        ``"auto"``, or the shift in bp: 0 for ``none``.
+        ``"default"`` or ``"auto"``, or the shift in bp: 0 for ``none``.
 
     Raises
     ------
@@ -98,15 +103,17 @@ def parse_shift(value):
 
     Examples
     --------
-    >>> [parse_shift(v) for v in ("auto", "None", None, "60", 0)]
-    ['auto', 0, 0, 60, 0]
+    >>> [parse_shift(v) for v in ("auto", "Default", "None", None, "60", 0)]
+    ['auto', 'default', 0, 0, 60, 0]
     """
     if value is None:
         return 0
     if isinstance(value, str):
         word = value.strip().lower()
-        if word in ("auto", "none"):
-            return "auto" if word == "auto" else 0
+        if word in ("auto", "default"):
+            return word
+        if word == "none":
+            return 0
         if word.isdigit():
             value = int(word)
     if isinstance(value, (int, np.integer)) and not isinstance(value, bool):

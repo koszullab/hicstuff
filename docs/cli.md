@@ -76,7 +76,9 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 | `-T, --tmpdir` | `<outdir>/tmp` | Directory of the temporary files. |
 | `-n, --no-cleanup` | off | Keep the temporary files. In mapping mode `5spm`, also write the alignments (`for.bam`, `rev.bam`) and the pairs before fragments are assigned (`valid.pairs`), which the run otherwise does not write. |
 | `--sort-buffer` | `2G` | Memory of each sort of the pairs: a number and a unit (`b`, `K`, `M`, `G` or `T`, kibibytes without one), or a percentage of the physical memory (`50%`), as `sort -S` takes it; checked before the run starts. Pairs that do not fit are sorted in parts, written to `--tmpdir`, then merged. |
-| `--nucleosome-shift` | `auto` | Move each mate of an MNase library (Micro-C) towards the dyad of its nucleosome, by strand, as the cool map is built: `auto`, `none`, or a number of bp from 0 to 200 (`0` is `none`). `auto` estimates it from the final pairs of a run with `-e mnase` and `-m 5spm`, logs it and stores it in the map's metadata, and shifts nothing in other runs. A number shifts the pairs of any run in mapping mode `5spm`, whose pairs record the 5' end of each mate, and is refused in the other modes. The pairs files keep the positions as aligned; graal, bg2 and metacool maps are not shifted. See [Micro-C libraries](guides/micro-c.md). |
+| `--nucleosome-shift` | `73` with `-e mnase -m 5spm`, else none | Move each mate of an MNase library (Micro-C) towards the dyad of its nucleosome, by strand, as the cool map is built: `auto`, `none`, or a number of bp from 0 to 200 (`0` is `none`). By default, a run with `-e mnase` and `-m 5spm` is shifted by 73 bp, and other runs are not. `auto` estimates the shift from the final pairs of such a run instead, and shifts nothing in other runs. The run logs the shift and stores it in the map's metadata. A number shifts the pairs of any run in mapping mode `5spm`, whose pairs record the 5' end of each mate, and is refused in the other modes. The pairs files keep the positions as aligned; graal, bg2 and metacool maps are not shifted. See [Micro-C libraries](guides/micro-c.md). |
+| `--nucleosome-tracks/--no-nucleosome-tracks` | on | In a run with a nucleosome shift, write the tracks and calls of its nucleosomes, from its final pairs, at that shift, whatever its map: `<prefix>.nucleosome_positions.bw`, `<prefix>.nucleosome_coverage.bw` and `<prefix>.nucleosomes.bed`, as [`nucleosomes`](#nucleosomes) writes them, and the log's line `Nucleosomes: …`. A run without a shift writes none, and neither does one whose `--nucleosome-shift auto` finds no peak, as a library without nucleosomes leaves it: its log says so. See [Micro-C libraries](guides/micro-c.md#nucleosome-tracks-and-calls). |
+| `--orientation-maps/--no-orientation-maps` | on | Beside a cool map, write three more, its orientation maps: `<prefix>.same_strand.mcool`, of the `++` and `--` pairs, `<prefix>.inward.mcool`, of the `+-` pairs, and `<prefix>.outward.mcool`, of the `-+` pairs, as the pairs record their strands, the mate first in the genome first. They have the bins and resolutions of the map (`.cool` for a map that is not zoomified), are shifted as it is (`--nucleosome-shift`), but are not balanced, and hold the pairs before `--filter`, without their PCR duplicates with `-D`. Not written for graal, bg2, metacool and `--matrix none` runs. See [File formats](formats.md#orientation-maps). |
 | `-p, --plot` | off | Save a plot of each step that has one, in `<outdir>/plots/`. |
 | `-t, --threads` | `1` | Threads, and processes for balancing. |
 | `-F, --force` | off | Replace the outputs and temporary files that exist. |
@@ -438,6 +440,51 @@ hicstuff missview [OPTIONS] GENOME OUTPUT
 
 ```bash
 hicstuff missview -a bwa -R 75 -b 5kb genome.fa missing.png
+```
+
+### `nucleosomes` { #nucleosomes }
+
+Call the nucleosomes of a library, and write their positions and their
+coverage: from the pairs of a Micro-C library, each mate of which gives the
+dyad of its nucleosome, or from the BAM file of a paired-end MNase-seq
+library, each fragment of which gives one, at its centre. `pipeline` writes
+them for a Micro-C run. **Guide:** [Micro-C
+libraries](guides/micro-c.md#nucleosome-tracks-and-calls). **API:**
+`hicstuff.nucleosomes`. **Format:** [Nucleosomes](formats.md#nucleosomes).
+
+```console
+hicstuff nucleosomes (--pairs FILE | --bam FILE) -o OUTDIR -P PREFIX [OPTIONS]
+```
+
+It writes, in `OUTDIR`: `<prefix>.nucleosome_positions.bw`, each dyad spread
+over 40 bp; `<prefix>.nucleosome_coverage.bw`, the DNA each nucleosome
+protects; both in counts per million dyads, at 1 bp; and
+`<prefix>.nucleosomes.bed`, the nucleosomes called, with their scores. It logs
+what it found, as the pipeline's log does:
+`Nucleosomes: 46010954 dyads, 70621 called (5.8 per kb, spacing 162 bp), h = 73 bp`.
+
+| Option | Default | Description |
+|---|---|---|
+| `--pairs` | | A pairs file of 5' ends, plain or gzipped, as `pipeline -m 5spm` writes it: the final pairs of a Micro-C run. Each mate, of cis and trans pairs, moved along its strand by the nucleosome shift, gives a dyad. Its `#chromsize` lines give the length of each chromosome. |
+| `--bam` | | A BAM file of paired-end MNase-seq reads, sorted or not. The forward mate of each proper pair, neither a duplicate, nor QC-failed, nor secondary or supplementary, gives its fragment, from its start to its template length, and its dyad, its centre. |
+| `-o, --outdir` | *required* | Output directory, made if missing. |
+| `-P, --prefix` | *required* | Prefix of the output files. |
+| `--nucleosome-shift` | `73` | With `--pairs`: how far the 5' end of each mate is moved along its strand to the dyad of its nucleosome, in bp, from 1 to 200, as `pipeline --nucleosome-shift`. To match the map of a run, give its shift: its log's `Nucleosome shift:` line, or its cool's `nucleosome_shift_bp`. `auto` measures it on the pairs, from the strand cross-correlation of their 5' ends, and stops with an error when that has no peak from 100 to 200 bp. |
+| `--fragment-sizes` | `130,200` | With `--bam`: the fragments kept, from `MIN` to `MAX` bp, both included, as deepTools' `bamCoverage --MNase` keeps them. |
+| `--coverage/--no-coverage` | on with `--pairs`, off with `--bam` | Write the coverage track. Off with `--bam`, whose fragments a coverage track of their own shows already (tinymapper's `….130-200.CPM.bw`). |
+| `-T, --tmpdir` | the system's temporary directory | Where the dyads of a large pairs file are kept while they are sorted, beyond 50 million. |
+| `-F, --force` | off | Replace the output files that exist. Without it, the command stops before it reads anything. |
+
+```bash
+# The nucleosomes of a Micro-C run, at its shift, 73 bp by default
+hicstuff nucleosomes --pairs out/sample.valid_idx_pcrfree.pairs.gz -o out/ -P sample
+
+# At the shift the run estimated (--nucleosome-shift auto), 59 bp
+hicstuff nucleosomes --pairs out/sample.valid_idx_pcrfree.pairs.gz --nucleosome-shift 59 \
+    -o out/ -P sample_59
+
+# The nucleosomes of a paired-end MNase-seq library
+hicstuff nucleosomes --bam sample.bam --fragment-sizes 130,200 -o tracks/ -P sample
 ```
 
 ### `stats` { #stats }

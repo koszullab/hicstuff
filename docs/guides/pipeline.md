@@ -132,7 +132,9 @@ instaGRAAL's file names:
 | Contact map, 2D bedgraph | `abs_fragments_contacts_weighted.bg2` | `sample.bg2` | with `--matrix bg2` |
 | Pairs | `valid_idx.pairs.gz` | `sample.valid_idx.pairs.gz` | always |
 | Distance law | `distance_law.txt` | `sample.distance_law.txt` | with `--distance-law` |
+| Orientation maps | `abs_fragments_contacts_weighted.same_strand.mcool`, `.inward.mcool`, `.outward.mcool` | `sample.same_strand.mcool`, … | with a cool map, unless `--no-orientation-maps` ([File formats](../formats.md#orientation-maps)) |
 | Plots | `plots/*.pdf` | `plots/sample_*.pdf` | with `--plot` |
+| Nucleosomes | `nucleosome_positions.bw`, `nucleosome_coverage.bw`, `nucleosomes.bed` | `sample.nucleosome_positions.bw`, … | with a nucleosome shift: `-e mnase -m 5spm` ([Micro-C libraries](micro-c.md#nucleosome-tracks-and-calls)) |
 | Report | `hicstuff.report.txt`, `.report_mqc.yaml`, `.report.html` | `sample.report.txt`, … | always |
 
 `<date>` is the time the run started, as `YYYYmmddHHMMSS`, so a log never

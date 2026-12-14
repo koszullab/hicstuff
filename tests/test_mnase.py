@@ -81,7 +81,7 @@ def microc_run(microc_lib, truth_pairs, run_pipeline):
 def aligned_run(microc_run, indexed_genome):
     """The Micro-C library from its reads, in mapping mode 5spm, given
     ``MNase``: the shift estimated (auto)."""
-    return microc_run("aligned", genome=indexed_genome, enzyme="MNase")
+    return microc_run("aligned", genome=indexed_genome, enzyme="MNase", nucleosome_shift="auto")
 
 
 def _cool_content(path):
@@ -157,6 +157,7 @@ def _write_pairs(df, path, sizes):
 @pytest.mark.parametrize(
     "value, expected",
     [("auto", "auto"), ("AUTO", "auto"), ("none", 0), (None, 0), ("0", 0), (0, 0)]
+    + [("default", "default"), ("DEFAULT", "default"), (" Default ", "default")]
     + [("60", 60), (" 73 ", 73), (200, 200), (np.int64(5), 5)],
 )
 def test_parse_shift(value, expected):
@@ -391,6 +392,7 @@ def test_auto_shift_of_another_fragment_length(microc_125, run_pipeline, tmp_pat
         enzyme="mnase",
         mapping="5spm",
         prefix="mc",
+        nucleosome_shift="auto",
     )
     assert "Nucleosome shift: 62 bp (strand cross-correlation peak at 124 bp)." in run.log_text
     assert cooler.Cooler(str(run.path("cool"))).info["metadata"] == {
@@ -398,6 +400,29 @@ def test_auto_shift_of_another_fragment_length(microc_125, run_pipeline, tmp_pat
         "nucleosome_shift_source": "auto",
         "nucleosome_fragment_length_bp": 124,
     }
+
+
+def test_default_shift_is_73_bp(microc_run):
+    """By default, an MNase run in mapping mode 5spm is shifted by 73 bp,
+    estimated from nothing: its log and metadata say so, and its matrix is
+    that of --nucleosome-shift 73."""
+    run = microc_run("default", start_stage="pairs", zoomify=False)
+    assert "Nucleosome shift: 73 bp (default for -e mnase -m 5spm)." in run.log_text
+    assert "strand cross-correlation" not in run.log_text
+    assert cooler.Cooler(str(run.path("cool"))).info["metadata"] == {
+        "nucleosome_shift_bp": 73,
+        "nucleosome_shift_source": "default",
+    }
+    given = microc_run("given_73", start_stage="pairs", zoomify=False, nucleosome_shift=73)
+    assert "Nucleosome shift: 73 bp (given by --nucleosome-shift)." in given.log_text
+    assert _pixels(run.path("cool")).equals(_pixels(given.path("cool")))
+    sections, _ = hrep.read_report(run.path("report.txt"))
+    assert (
+        sections["mnase"]["nucleosome_shift_bp"],
+        sections["mnase"]["nucleosome_shift_source"],
+    ) == ("73", "default")
+    # The report still measures F, whatever the shift
+    assert sections["mnase"]["nucleosome_fragment_length_bp"] == "146"
 
 
 def test_user_shift_with_any_enzyme(microc_run, microc_lib, truth_pairs, tmp_path):
@@ -441,6 +466,8 @@ def test_fragment_cool_is_shifted(microc_run, microc_lib, tmp_path):
         ("zero", dict(nucleosome_shift=0)),
         ("chunks", dict(enzyme="100")),
         ("dpnii", dict(enzyme="DpnII", mapping="normal")),
+        ("dpnii_5spm", dict(enzyme="DpnII")),
+        ("mnase_normal", dict(mapping="normal")),
     ],
 )
 def test_unshifted_runs_write_the_cool_of_cooler_cload_pairs(
@@ -498,8 +525,8 @@ def test_nucleosome_shift_falls_back_to_the_default(tmp_path, caplog):
         tmp_path / "contigs", sep="\t", index=False
     )
     empty = _write_pairs(pd.DataFrame(columns=hmn._COLUMNS), tmp_path / "e.pairs", {})
-    shift, metadata = hpi._nucleosome_shift("auto", str(empty), str(tmp_path / "contigs"))
-    assert shift == 73
+    shift, metadata, estimate = hpi._nucleosome_shift("auto", str(empty), str(tmp_path / "contigs"))
+    assert shift == 73 and not estimate.valid
     assert metadata == {"nucleosome_shift_bp": 73, "nucleosome_shift_source": "auto"}
     assert "has no peak between 80 and 220 bp" in caplog.text
     assert "Nucleosome shift: 73 bp (default, as the strand cross-correlation tells none)." in (
@@ -514,9 +541,13 @@ def test_nucleosome_shift_with_a_peak_out_of_range(tmp_path, caplog, monkeypatch
     pd.DataFrame({"contig": ["chr1"], "length": [1000]}).to_csv(
         tmp_path / "contigs", sep="\t", index=False
     )
-    shift, metadata = hpi._nucleosome_shift("auto", "pairs", str(tmp_path / "contigs"))
+    shift, metadata, _ = hpi._nucleosome_shift("auto", "pairs", str(tmp_path / "contigs"))
     assert (shift, metadata["nucleosome_fragment_length_bp"]) == (73, 214)
     assert "of the 9 cis pairs peaks at 214 bp, outside 100 to 200 bp" in caplog.text
+    # Without a shifted matrix, nothing is logged: the matrix's line alone is
+    caplog.clear()
+    assert hpi._nucleosome_shift("auto", "pairs", str(tmp_path / "contigs"), matrix=False)[0] == 73
+    assert not caplog.text
 
 
 @pytest.mark.parametrize("shift", [60, "60"])
@@ -584,10 +615,12 @@ def test_pipeline_command_shifts_the_cool(microc_lib, truth_pairs, tmp_path):
     """--nucleosome-shift reaches the pipeline, which names the nuclease
     in its log as given, in lower case, and turns it into chunks of 100 bp."""
     logs = {}
-    for shift in ("none", "42"):
+    for shift in ("none", "42", "default"):
         out_dir = tmp_path / shift
         args = ["pipeline", "-S", "pairs", "-m", "5SPM", "-e", "MNase", "-b", DYAD_BIN]
-        args += ["-z", "false", "--nucleosome-shift", shift, "-g", microc_lib.genome]
+        args += ["-z", "false", "-g", microc_lib.genome]
+        # The default, without the option
+        args += [] if shift == "default" else ["--nucleosome-shift", shift]
         args += ["-o", out_dir, truth_pairs]
         result = CliRunner().invoke(cli, [str(arg) for arg in args])
         assert result.exit_code == 0, (result.output, result.exception)
@@ -596,6 +629,7 @@ def test_pipeline_command_shifts_the_cool(microc_lib, truth_pairs, tmp_path):
         assert "Enzyme is 'mnase', setting chunk size to 100 bp." in logs[shift]
     assert "Nucleosome shift" not in logs["none"]
     assert "Nucleosome shift: 42 bp (given by --nucleosome-shift)." in logs["42"]
+    assert "Nucleosome shift: 73 bp (default for -e mnase -m 5spm)." in logs["default"]
     info = cooler.Cooler(str(tmp_path / "42" / "abs_fragments_contacts_weighted.cool")).info
     assert json.dumps(info["metadata"]) == json.dumps(
         {"nucleosome_shift_bp": 42, "nucleosome_shift_source": "user"}
@@ -744,12 +778,18 @@ def test_report_reads_the_shift_of_the_cool_matrix(aligned_run):
     unlogged = [line for line in lines if "Nucleosome shift" not in line]
     assert hrep._run_shift(unlogged, mcool) == (73, "auto")
     assert hrep._run_shift(unlogged, None) == (None, None)
-    assert hrep._run_shift(
-        ["... Nucleosome shift: 42 bp (given by --nucleosome-shift)."], None
-    ) == (
-        42,
-        "user",
-    )
+    lines = {
+        "Nucleosome shift: 42 bp (given by --nucleosome-shift).": (42, "user"),
+        "Nucleosome shift: 73 bp (default for -e mnase -m 5spm).": (73, "default"),
+        "Nucleosome shift: 59 bp (strand cross-correlation peak at 118 bp).": (59, "auto"),
+        # auto's fallback, which its metadata record as auto
+        "Nucleosome shift: 73 bp (default, as the strand cross-correlation tells none).": (
+            73,
+            "auto",
+        ),
+    }
+    for line, expected in lines.items():
+        assert hrep._run_shift([f"2026-12-13,10:00:00 :: INFO :: {line}"], None) == expected
 
 
 def test_report_command_writes_the_same_mnase_section(aligned_run, aligned_report, tmp_path):

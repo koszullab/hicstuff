@@ -812,3 +812,152 @@ def truth_pairs(lib: MicroCLibrary, path, shift=0) -> Path:
             handle.write(f"#chromsize: {name} {size}\n")
         handle.writelines(rows)
     return path
+
+
+# ---------------------------------------------------------------------------
+# Nucleosomes, as the 5' ends of Micro-C mates
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NucleosomeParams:
+    """Parameters of a synthetic library of nucleosomes, read as the 5' ends
+    of Micro-C mates (mapping mode 5spm), for hicstuff.nucleosomes.
+
+    The nucleosomes of each chromosome are a regular array, every ``nrl`` bp,
+    each dyad moved by up to ``jitter`` bp, with ``gaps`` stretches of
+    ``gap_length`` bp without nucleosomes; the last chromosome has none. The
+    5' end of a mate is ``a`` bp from its dyad, upstream on the forward
+    strand, downstream on the reverse strand, with ``a`` drawn from a normal
+    law of mean ``shift`` and standard deviation ``shift_sd``: a dyad is the
+    5' end moved ``a`` bp along its strand. A fraction ``background`` of the
+    mates is drawn anywhere on the chromosomes with nucleosomes.
+    """
+
+    seed: int = 147
+    chrom_lengths: tuple[int, ...] = (36_000, 24_000, 3_000)
+    nrl: int = 160
+    jitter: int = 10
+    gaps: int = 2
+    gap_length: int = 2_000
+    #: The mates of each nucleosome, on average.
+    coverage: float = 30.0
+    shift: float = 73.0
+    shift_sd: float = 6.0
+    background: float = 0.15
+    #: The share of the pairs whose mates are on two chromosomes.
+    trans_fraction: float = 0.1
+    #: How far from the ends of a chromosome its first and last dyads are.
+    edge: int = 400
+
+
+@dataclass
+class NucleosomeLibrary:
+    """Paths to a synthetic library of nucleosomes, and its truth.
+
+    ``dyads`` are the 0-based dyads of each chromosome's nucleosomes;
+    ``mates`` has one row per mate: its pair, chromosome, strand, 0-based 5'
+    end and the 0-based dyad it was drawn from (-1 for the background).
+    """
+
+    root: Path
+    params: NucleosomeParams
+    genome: Path
+    pairs: Path
+    lengths: dict[str, int]
+    dyads: dict[str, np.ndarray]
+    mates: pd.DataFrame = field(repr=False)
+
+
+def _nucleosome_dyads(rng, length, params):
+    if length < 2 * params.edge + params.nrl:
+        return np.zeros(0, dtype=np.int64)
+    lattice = np.arange(params.edge, length - params.edge, params.nrl)
+    dyads = lattice + rng.integers(-params.jitter, params.jitter + 1, len(lattice))
+    for _ in range(params.gaps):
+        start = int(rng.integers(params.edge, length - params.edge - params.gap_length))
+        dyads = dyads[(dyads < start) | (dyads >= start + params.gap_length)]
+    return np.sort(dyads)
+
+
+def generate_nucleosomes(out_dir, params: NucleosomeParams | None = None) -> NucleosomeLibrary:
+    """Write a synthetic genome (``genome.fa``, random bases) and the pairs
+    of its nucleosomes' mates (``nucleosomes.pairs``), as hicstuff writes
+    them from 5' ends, with the chromosome sizes in the header, to
+    ``out_dir``."""
+    params = NucleosomeParams() if params is None else params
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(params.seed)
+    names = [f"chr{i + 1}" for i in range(len(params.chrom_lengths))]
+    lengths = dict(zip(names, params.chrom_lengths))
+    dyads = {name: np.zeros(0, dtype=np.int64) for name in names}
+    for name in names[:-1]:
+        dyads[name] = _nucleosome_dyads(rng, lengths[name], params)
+    every = [(name, dyad) for name in names for dyad in dyads[name].tolist()]
+    n_mates = int(round(params.coverage * len(every) / (1 - params.background)))
+    n_mates += n_mates % 2
+    drawn = rng.integers(0, len(every), n_mates)
+    rows = []
+    for k in drawn.tolist():
+        name, dyad = every[k]
+        forward = bool(rng.random() < 0.5)
+        a = int(round(rng.normal(params.shift, params.shift_sd)))
+        rows.append((name, "+" if forward else "-", dyad - a if forward else dyad + a, dyad))
+    # The background, anywhere on the chromosomes with nucleosomes
+    with_nucleosomes = [name for name in names if len(dyads[name])]
+    weights = np.array([lengths[name] for name in with_nucleosomes], dtype=float)
+    for k in np.flatnonzero(rng.random(n_mates) < params.background).tolist():
+        name = with_nucleosomes[int(rng.choice(len(weights), p=weights / weights.sum()))]
+        five = int(rng.integers(0, lengths[name]))
+        rows[k] = (name, "+" if rng.random() < 0.5 else "-", five, -1)
+    mates = pd.DataFrame(rows, columns=["chrom", "strand", "five", "dyad"])
+    rank = {name: i for i, name in enumerate(names)}
+    # Mates paired on one chromosome, in a random order, but those of
+    # trans_fraction of the pairs, paired at random
+    n_trans = int(round(params.trans_fraction * n_mates / 2))
+    trans = rng.choice(n_mates, 2 * n_trans, replace=False)
+    cis = np.setdiff1d(np.arange(n_mates), trans)
+    by_chrom = cis[np.lexsort((rng.random(len(cis)), mates.chrom.map(rank).to_numpy()[cis]))]
+    mates = mates.iloc[np.concatenate([by_chrom, rng.permutation(trans)])].reset_index(drop=True)
+    mates["pair"] = np.arange(len(mates)) // 2
+    # Each pair as hicstuff writes it: its mates ordered by chromosome, then
+    # by position, 1-based
+    first, second = mates.iloc[0::2].reset_index(drop=True), mates.iloc[1::2].reset_index(drop=True)
+    key1 = first.chrom.map(rank) * 10**9 + first.five
+    key2 = second.chrom.map(rank) * 10**9 + second.five
+    swap = (key2 < key1).to_numpy()
+    one, two = first.copy(), second.copy()
+    one[swap], two[swap] = second[swap].to_numpy(), first[swap].to_numpy()
+    table = pd.DataFrame(
+        {
+            "readID": [f"nuc{pair:07d}" for pair in range(len(one))],
+            "chr1": one.chrom,
+            "pos1": one.five.astype(int) + 1,
+            "chr2": two.chrom,
+            "pos2": two.five.astype(int) + 1,
+            "strand1": one.strand,
+            "strand2": two.strand,
+        }
+    )
+    pairs = out_dir / "nucleosomes.pairs"
+    with open(pairs, "w") as handle:
+        handle.write("## pairs format v1.0\n#sorted: readID\n")
+        handle.write("#columns: readID chr1 pos1 chr2 pos2 strand1 strand2\n")
+        for name, length in lengths.items():
+            handle.write(f"#chromsize: {name} {length}\n")
+        table.to_csv(handle, sep="\t", header=False, index=False)
+    genome = out_dir / "genome.fa"
+    _write_fasta(
+        genome,
+        {name: "".join(_BASES[rng.integers(0, 4, length)]) for name, length in lengths.items()},
+    )
+    return NucleosomeLibrary(
+        root=out_dir,
+        params=params,
+        genome=genome,
+        pairs=pairs,
+        lengths=lengths,
+        dyads=dyads,
+        mates=mates,
+    )

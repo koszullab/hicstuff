@@ -20,7 +20,7 @@ import subprocess as sp
 import sys
 import time
 from datetime import datetime
-from os.path import join
+from os.path import basename, join
 from shutil import which
 
 import click
@@ -43,6 +43,7 @@ import hicstuff.io as hio
 import hicstuff.iteralign as hci
 import hicstuff.log as hcl
 import hicstuff.mnase as hmn
+import hicstuff.nucleosomes as hnu
 import hicstuff.report as hrep
 import hicstuff.stats as hcs
 from hicstuff import __version__
@@ -1199,6 +1200,18 @@ def filter_pcr_dup(pairs_idx_file, filtered_file):
     int
         The number of pairs kept.
     """
+    reads_count, filter_count = _remove_pcr_duplicates(pairs_idx_file, filtered_file)
+    logger.info(
+        f"{100 * round(filter_count / reads_count, 3):.1f}% PCR duplicates have been filtered out ({filter_count}/{reads_count} pairs)"
+    )
+    logger.info(f"{reads_count - filter_count} pairs remaining after removing PCR duplicates")
+    return reads_count - filter_count
+
+
+def _remove_pcr_duplicates(pairs_idx_file, filtered_file):
+    """Write the pairs of a pairs file sorted by COORD_SORT_KEYS without their
+    PCR duplicates, the pairs at the coordinates of the pair before them (see
+    filter_pcr_dup), and return the pairs read and the duplicates left out."""
     # Keep count of how many reads are filtered
     filter_count = 0
     reads_count = 0
@@ -1244,11 +1257,119 @@ def filter_pcr_dup(pairs_idx_file, filtered_file):
                 filtered.writelines(kept)
                 kept = []
         filtered.writelines(kept)
-        logger.info(
-            f"{100 * round(filter_count / reads_count, 3):.1f}% PCR duplicates have been filtered out ({filter_count}/{reads_count} pairs)"
-        )
-        logger.info(f"{reads_count - filter_count} pairs remaining after removing PCR duplicates")
-    return reads_count - filter_count
+    return reads_count, filter_count
+
+
+#: The orientation maps of a run, after its prefix, and the orientations of
+#: the pairs each holds: the strands of their mates as the pairs record them,
+#: the mate first in the genome first. ++ and -- pairs face the same way,
+#: +- pairs inwards, -+ pairs outwards.
+ORIENTATION_MAPS = {"same_strand": ("++", "--"), "inward": ("+-",), "outward": ("-+",)}
+
+
+def split_pairs_by_orientation(pairs_file, out_files):
+    """Write the pairs of a pairs file to one file per orientation map
+    (ORIENTATION_MAPS), by the strands of their mates as the file records
+    them, each with the file's header.
+
+    Parameters
+    ----------
+    pairs_file : str
+        The pairs, plain or compressed with gzip.
+    out_files : dict
+        The file of each orientation map, by its name in ORIENTATION_MAPS.
+
+    Returns
+    -------
+    dict
+        The pairs written to each file, by the name of its map.
+    """
+    maps = {
+        strands: name for name, orientations in ORIENTATION_MAPS.items() for strands in orientations
+    }
+    counts = dict.fromkeys(out_files, 0)
+    handles = {name: open(path, "w") for name, path in out_files.items()}
+    try:
+        with hmn.open_pairs(pairs_file) as pairs:
+            for line in pairs:
+                if line.startswith("#"):
+                    for handle in handles.values():
+                        handle.write(line)
+                    continue
+                fields = line.split("\t", 7)
+                name = maps.get(fields[5] + fields[6].rstrip("\r\n")) if len(fields) > 6 else None
+                if name in handles:
+                    handles[name].write(line)
+                    counts[name] += 1
+    finally:
+        for handle in handles.values():
+            handle.close()
+    return counts
+
+
+def _write_orientation_maps(
+    pairs_file,
+    maps,
+    split_files,
+    binning,
+    fragments_list,
+    info_contigs,
+    exclude,
+    shift,
+    shift_metadata,
+    tmp_dir,
+    zoomified_cools=None,
+):
+    """Write the orientation maps of a run (ORIENTATION_MAPS): a cool matrix
+    of the pairs of each orientation, with the bins of the run's cool matrix,
+    zoomified as it is, shifted as it is, but not balanced. The metadata of
+    each hold its orientations (orientation: "++,--", "+-" or "-+") beside the
+    nucleosome shift of the run's matrix.
+
+    Parameters
+    ----------
+    pairs_file : str
+        The pairs the maps are built from.
+    maps : dict
+        The file of each map, by its name in ORIENTATION_MAPS: a .cool, or a
+        .mcool to zoomify.
+    split_files : dict
+        The pairs file of each map, written there.
+    binning, fragments_list, info_contigs, exclude : see full_pipeline
+    shift, shift_metadata : see pairs2cool
+    tmp_dir : str
+        The temporary directory.
+    zoomified_cools : dict
+        Where the cool matrix of each map zoomified into its .mcool is written
+        first, by its name.
+
+    Returns
+    -------
+    dict
+        The pairs of each map, by its name.
+    """
+    counts = split_pairs_by_orientation(pairs_file, split_files)
+    for name, path in maps.items():
+        cool = zoomified_cools[name] if zoomified_cools else path
+        if not _binned(binning):
+            pairs2cool(
+                split_files[name], cool, fragments_list, exclude, shift, shift_metadata, tmp_dir
+            )
+        else:
+            pairs2binnedcool(
+                split_files[name],
+                cool,
+                binning,
+                info_contigs,
+                exclude,
+                shift,
+                shift_metadata,
+                tmp_dir,
+            )
+        _store_metadata(cool, {"orientation": ",".join(ORIENTATION_MAPS[name])})
+        if zoomified_cools:
+            cool2mcool(cool, path)
+    return counts
 
 
 def compress_pairs(pairs_file, out_file, threads=1):
@@ -1831,65 +1952,108 @@ def _store_metadata(mcool_file, metadata):
             attrs["metadata"] = json.dumps({**(json.loads(stored) or {}), **metadata})
 
 
-def _nucleosome_shift(nucleosome_shift, pairs_file, info_contigs):
+def _has_nucleosome_shift(nucleosome_shift, nuclease, mapping):
+    """Whether a run is shifted to the dyads of its nucleosomes: given a
+    number of bp (mapping mode 5spm alone takes one), or by default or auto,
+    an MNase run in mapping mode 5spm."""
+    if nucleosome_shift in ("default", "auto"):
+        return nuclease == "mnase" and mapping == "5spm"
+    return bool(nucleosome_shift)
+
+
+def _estimate_told(estimate):
+    """What the strand cross-correlation of an estimate that tells no shift
+    told: where it peaks, outside VALID_PEAK, or that it has no peak."""
+    low, high = hmn.VALID_PEAK
+    if estimate.peak is not None:
+        return f"peaks at {estimate.peak} bp, outside {low} to {high} bp"
+    return "has no peak between {} and {} bp".format(*hmn.SEARCH_LAGS)
+
+
+def _write_nucleosomes(pairs_file, shift, info_contigs, files, tmp_dir):
+    """Write the nucleosomes' tracks and calls of a run's final pairs, at its
+    shift (see hicstuff.nucleosomes), and log them in one line."""
+    contigs = pd.read_csv(info_contigs, sep="\t", usecols=[0, 1], dtype={"contig": str})
+    lengths = dict(zip(contigs.contig, contigs.length))
+    with hnu.dyads_from_pairs(pairs_file, shift, lengths, tmp_dir=tmp_dir) as dyads:
+        summary = hnu.write_nucleosomes(
+            dyads, files[hnu.POSITIONS], files[hnu.CALLS], coverage=files[hnu.COVERAGE]
+        )
+    logger.info("%s", summary)
+
+
+def _nucleosome_shift(nucleosome_shift, pairs_file, info_contigs, matrix=True):
     """The nucleosome shift of a run, in bp, logged, and the metadata of its
     cool matrix that records it.
 
     Parameters
     ----------
     nucleosome_shift : int or str
-        A number of bp, as given (source user), or "auto", estimated from
-        pairs_file (see hicstuff.mnase.estimate_shift).
+        A number of bp, as given (source user); "default",
+        hicstuff.mnase.DEFAULT_SHIFT, which estimates nothing (source
+        default); or "auto", estimated from pairs_file (see
+        hicstuff.mnase.estimate_shift).
     pairs_file : str
         The run's final pairs, of 5' ends.
     info_contigs : str
         The run's contigs file, whose lengths bound the 5' ends.
+    matrix : bool
+        Whether the cool matrix is shifted: the log's ``Nucleosome shift:``
+        line, which hicstuff report reads as the matrix's shift, and the
+        warning of an estimate that tells none, are written then alone.
 
     Returns
     -------
     tuple
-        The shift, and the metadata: nucleosome_shift_bp,
-        nucleosome_shift_source (auto or user) and, estimated with a peak,
-        nucleosome_fragment_length_bp, the lag at which the strand
-        cross-correlation peaks.
+        The shift; the metadata: nucleosome_shift_bp,
+        nucleosome_shift_source (default, auto or user) and, estimated with
+        a peak, nucleosome_fragment_length_bp, the lag at which the strand
+        cross-correlation peaks; and, with auto, the estimate
+        (hicstuff.mnase.ShiftEstimate), else None.
     """
-    if nucleosome_shift != "auto":
-        logger.info("Nucleosome shift: %d bp (given by --nucleosome-shift).", nucleosome_shift)
-        return nucleosome_shift, {
-            "nucleosome_shift_bp": nucleosome_shift,
-            "nucleosome_shift_source": "user",
+
+    def log(*args):
+        # hicstuff report reads the line as the shift of the matrix
+        if matrix:
+            logger.info(*args)
+
+    if nucleosome_shift == "default":
+        log("Nucleosome shift: %d bp (default for -e mnase -m 5spm).", hmn.DEFAULT_SHIFT)
+        metadata = {
+            "nucleosome_shift_bp": hmn.DEFAULT_SHIFT,
+            "nucleosome_shift_source": "default",
         }
+        return hmn.DEFAULT_SHIFT, metadata, None
+    if nucleosome_shift != "auto":
+        log("Nucleosome shift: %d bp (given by --nucleosome-shift).", nucleosome_shift)
+        metadata = {"nucleosome_shift_bp": nucleosome_shift, "nucleosome_shift_source": "user"}
+        return nucleosome_shift, metadata, None
     contigs = pd.read_csv(info_contigs, sep="\t", usecols=[0, 1], dtype={"contig": str})
     estimate = hmn.estimate_shift(pairs_file, dict(zip(contigs.contig, contigs.length)))
     metadata = {"nucleosome_shift_bp": estimate.shift, "nucleosome_shift_source": "auto"}
     if estimate.peak is not None:
         metadata["nucleosome_fragment_length_bp"] = estimate.peak
     if estimate.valid:
-        logger.info(
+        log(
             "Nucleosome shift: %d bp (strand cross-correlation peak at %d bp).",
             estimate.shift,
             estimate.peak,
         )
-        return estimate.shift, metadata
-    low, high = hmn.VALID_PEAK
-    told = (
-        f"peaks at {estimate.peak} bp, outside {low} to {high} bp"
-        if estimate.peak is not None
-        else "has no peak between {} and {} bp".format(*hmn.SEARCH_LAGS)
-    )
-    logger.warning(
-        "The strand cross-correlation of the 5' ends of the %d cis pairs %s: the nucleosome "
-        "shift is %d bp, half the 146 bp between the 5' ends of the two reads of a nucleosome, "
-        "which wraps 147 bp.",
-        estimate.pairs,
-        told,
-        estimate.shift,
-    )
-    logger.info(
+        return estimate.shift, metadata, estimate
+    if matrix:
+        logger.warning(
+            "The strand cross-correlation of the 5' ends of the %d cis pairs %s: the nucleosome "
+            "shift is %d bp, half the 146 bp between the 5' ends of the two reads of a "
+            "nucleosome, which wraps 147 bp.",
+            estimate.pairs,
+            _estimate_told(estimate),
+            estimate.shift,
+        )
+    log(
         "Nucleosome shift: %d bp (default, as the strand cross-correlation tells none).",
         estimate.shift,
     )
-    return estimate.shift, metadata
+    return estimate.shift, metadata, estimate
 
 
 def _balancing_args(balancing_args, threads=1):
@@ -2409,8 +2573,10 @@ def full_pipeline(
     cmd=None,
     report=True,
     sequences=True,
-    nucleosome_shift="auto",
+    nucleosome_shift="default",
     sort_buffer="2G",
+    nucleosome_tracks=True,
+    orientation_maps=True,
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -2579,15 +2745,17 @@ def full_pipeline(
     nucleosome_shift : str, int or None
         How far each mate of an MNase library (Micro-C) is moved towards the
         dyad of its nucleosome, by strand, when the cool matrix is built:
-        "auto", "none" (or None, or 0), or a number of bp up to
-        hicstuff.mnase.MAX_SHIFT (see hicstuff.mnase). "auto" estimates it
-        from the final pairs of a run given enzyme mnase in mapping mode
-        5spm, and shifts nothing in other runs; a number shifts the pairs of
-        any run in mapping mode 5spm, whose pairs record the 5' ends of the
+        "default", "auto", "none" (or None, or 0), or a number of bp up to
+        hicstuff.mnase.MAX_SHIFT (see hicstuff.mnase). "default", the
+        default, is hicstuff.mnase.DEFAULT_SHIFT, 73 bp, in a run given
+        enzyme mnase in mapping mode 5spm, and shifts nothing in other runs;
+        "auto" estimates the shift from the final pairs of such a run, and
+        shifts nothing in other runs either; a number shifts the pairs of any
+        run in mapping mode 5spm, whose pairs record the 5' ends of the
         mates, and raises ValueError in the other modes, before the run
-        writes anything. The shift, its source (auto or user) and the peak it
-        was estimated from are stored in the metadata of the cool matrix
-        (nucleosome_shift_bp, nucleosome_shift_source and
+        writes anything. The shift, its source (default, auto or user) and
+        the peak it was estimated from are stored in the metadata of the
+        cool matrix (nucleosome_shift_bp, nucleosome_shift_source and
         nucleosome_fragment_length_bp). The pairs files keep the positions as
         aligned, and graal, bg2 and metacool matrices are not shifted.
     sort_buffer : str
@@ -2596,6 +2764,30 @@ def full_pipeline(
         (50%), as sort -S takes it (see hicstuff.io.sort_pairs). Pairs that do
         not fit are sorted in parts, written to tmp_dir, then merged. Checked
         before the run writes anything.
+    nucleosome_tracks : bool
+        Whether a run with a nucleosome shift writes the tracks and calls of
+        its nucleosomes, from its final pairs, at that shift, whatever its
+        matrix (see hicstuff.nucleosomes): <prefix>.nucleosome_positions.bw,
+        <prefix>.nucleosome_coverage.bw and <prefix>.nucleosomes.bed, in
+        out_dir, or without a prefix nucleosome_positions.bw, … A run
+        without a shift writes none, and neither does a run whose shift auto
+        falls back on the default, without a peak of the strand
+        cross-correlation, as a library without nucleosomes leaves it: the
+        log says so. Existing files are refused when the run starts, unless
+        force is set.
+    orientation_maps : bool
+        Whether a run whose matrix is cool writes three more cool matrices
+        beside it, its orientation maps, of the pairs of each orientation
+        (ORIENTATION_MAPS): same strand (++ and --), inward (+-) and outward
+        (-+), as the pairs record the strands of their mates, the mate first
+        in the genome first. They have the bins of the cool matrix, are
+        zoomified as it is, and shifted as it is (nucleosome_shift), but not
+        balanced; they are built from the pairs before filter_events, their
+        PCR duplicates removed with pcr_duplicates: <prefix>.same_strand.mcool,
+        <prefix>.inward.mcool and <prefix>.outward.mcool, or .cool for a
+        matrix that is not zoomified, and without a prefix
+        abs_fragments_contacts_weighted.same_strand.mcool, … Existing files
+        are refused when the run starts, unless force is set.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -2663,7 +2855,7 @@ def full_pipeline(
     except ValueError as err:
         logger.error(str(err))
         raise
-    if nucleosome_shift not in ("auto", 0) and mapping != "5spm":
+    if nucleosome_shift not in ("default", "auto", 0) and mapping != "5spm":
         msg = hmn.shift_needs_five_prime(nucleosome_shift)
         logger.error(msg)
         raise ValueError(msg)
@@ -2820,6 +3012,13 @@ def full_pipeline(
         for path in hrep.report_paths(out_dir, prefix or hrep.UNNAMED):
             if not force and os.path.lexists(path):
                 raise OSError(f"Output file {path} already exists. Use --force to overwrite")
+    # The nucleosomes' tracks and calls, of a run with a nucleosome shift: those
+    # that exist are refused now too
+    nucleosome_files = None
+    if nucleosome_tracks and _has_nucleosome_shift(nucleosome_shift, nuclease, mapping):
+        nucleosome_files = {
+            name: _out_file(name) for name in (hnu.POSITIONS, hnu.COVERAGE, hnu.CALLS)
+        }
     bam1 = _tmp_file("for.bam")
     bam2 = _tmp_file("rev.bam")
     pairs = _tmp_file("valid.pairs")
@@ -3023,6 +3222,22 @@ def full_pipeline(
             mat = _out_file("abs_fragments_contacts_weighted.txt")
         if mat_fmt not in ("graal", "none"):
             mat = _out_file("abs_fragments_contacts_weighted." + mat_fmt)
+    # The orientation maps of a cool matrix, of the pairs before --filter: those
+    # that exist are refused now, as the matrix is
+    orientation_files = orientation_split = orientation_cools = pairs_unfiltered_pcr = None
+    if orientation_maps and mat_fmt == "cool":
+        stem = "" if prefix else "abs_fragments_contacts_weighted."
+        extension = "mcool" if zoomified else "cool"
+        orientation_files = {
+            name: _out_file(f"{stem}{name}.{extension}") for name in ORIENTATION_MAPS
+        }
+        orientation_split = {
+            name: _tmp_file(f"valid_idx_{name}.pairs") for name in ORIENTATION_MAPS
+        }
+        if zoomified:
+            orientation_cools = {name: _tmp_file(f"{name}.cool") for name in ORIENTATION_MAPS}
+        if filter_events and pcr_duplicates:
+            pairs_unfiltered_pcr = _tmp_file("valid_idx_unfiltered_pcrfree.pairs")
     # Define what input files are given
     if start_stage == 0:
         reads1, reads2 = for_files[0], rev_files[0]
@@ -3313,10 +3528,10 @@ def full_pipeline(
             n_pairs,
         )
 
-    # The nucleosome shift: given, or, auto, estimated from the final pairs of
-    # an MNase library in mapping mode 5spm, whose pairs record the 5' ends of
-    # the mates. A cool matrix alone is shifted.
-    if nucleosome_shift == "auto" and not (nuclease == "mnase" and mapping == "5spm"):
+    # The nucleosome shift: given; or, by default, 73 bp, or, auto, estimated
+    # from the final pairs, for an MNase library in mapping mode 5spm, whose
+    # pairs record the 5' ends of the mates. A cool matrix alone is shifted.
+    if nucleosome_shift in ("default", "auto") and not (nuclease == "mnase" and mapping == "5spm"):
         if nuclease == "mnase" and mat_fmt == "cool":
             logger.info(
                 "The pairs record the leftmost base of each mate, not its 5' end: the contacts "
@@ -3324,15 +3539,32 @@ def full_pipeline(
                 "them on the dyads (--nucleosome-shift)."
             )
         nucleosome_shift = 0
-    shift, shift_metadata = 0, None
-    if nucleosome_shift and mat_fmt == "cool":
-        shift, shift_metadata = _nucleosome_shift(nucleosome_shift, use_pairs, info_contigs)
-    elif nucleosome_shift and mat_fmt != "none":
+    # The shift is resolved for the cool matrix, and for the nucleosomes'
+    # tracks, whatever the matrix: the log's line on it is the matrix's
+    shift, shift_metadata, estimate = 0, None, None
+    if nucleosome_shift and (mat_fmt == "cool" or nucleosome_files is not None):
+        shift, shift_metadata, estimate = _nucleosome_shift(
+            nucleosome_shift, use_pairs, info_contigs, matrix=mat_fmt == "cool"
+        )
+    if nucleosome_shift and mat_fmt not in ("cool", "none"):
         logger.info(
             "The nucleosome shift applies to the cool matrix alone: the %s matrix holds the "
             "contacts of the pairs as aligned.",
             mat_fmt,
         )
+    # The nucleosomes' tracks and calls, from the final pairs, at the shift of
+    # the matrix; none from a library whose strand cross-correlation shows no
+    # nucleosomes
+    if nucleosome_files is not None and shift:
+        if estimate is not None and not estimate.valid:
+            logger.info(
+                "No nucleosome tracks nor calls: the strand cross-correlation of the 5' ends %s, "
+                "as a library without nucleosomes, a bacterium's, leaves it; calls would be "
+                "noise. --nucleosome-shift 73 writes them all the same.",
+                _estimate_told(estimate),
+            )
+        else:
+            _write_nucleosomes(use_pairs, shift, info_contigs, nucleosome_files, tmp_dir)
 
     if mat_fmt == "metacool":
         pairs2metacool(
@@ -3394,6 +3626,38 @@ def full_pipeline(
             buffer=sort_buffer,
         )
 
+    # The orientation maps, unbalanced: of the pairs before --filter, without
+    # their PCR duplicates with -D, shifted as the cool matrix is
+    if orientation_files is not None:
+        source, told = use_pairs, "the final pairs"
+        if filter_events:
+            source, told = pairs_idx, "the pairs before --filter"
+            if pcr_duplicates:
+                _, removed = _remove_pcr_duplicates(pairs_idx, pairs_unfiltered_pcr)
+                source = pairs_unfiltered_pcr
+                told += f", without their {removed} PCR duplicates"
+        counts = _write_orientation_maps(
+            source,
+            orientation_files,
+            orientation_split,
+            binning,
+            fragments_list,
+            info_contigs,
+            exclude,
+            shift,
+            shift_metadata,
+            tmp_dir,
+            orientation_cools,
+        )
+        logger.info(
+            "Orientation maps, unbalanced, of %s: %s.",
+            told,
+            ", ".join(
+                f"{basename(path)} ({counts[name]} pairs)"
+                for name, path in orientation_files.items()
+            ),
+        )
+
     # Get stats on the pipeline
     try:
         logger.info("Fetching mapping and pairing stats")
@@ -3419,6 +3683,10 @@ def full_pipeline(
             bam2,
             # The concatenated fastq files of several pairs of files
             *reads_cat,
+            # The pairs and the cool matrices the orientation maps are made from
+            *(orientation_split or {}).values(),
+            *(orientation_cools or {}).values(),
+            *([pairs_unfiltered_pcr] if pairs_unfiltered_pcr else []),
         ]
         # The genome sequence and the index this run wrote, if any
         if genome_dir is not None:

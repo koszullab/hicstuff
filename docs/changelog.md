@@ -10,21 +10,22 @@ follow [semantic versioning](https://semver.org).
 
 - `hicstuff pipeline --nucleosome-shift auto|INT|none` moves each mate of an
   MNase library (Micro-C) towards the dyad of its nucleosome, by strand, as the
-  cool map is built: `auto`, the default, estimates the shift from the
-  strand cross-correlation of the 5' ends of the final pairs of a run with
-  `-e mnase` and `-m 5spm` (half the lag at which it peaks, 73 bp when that is
-  outside 100 to 200 bp), and shifts nothing in other runs; a number of bp, up
-  to 200, shifts the pairs of any run in mapping mode `5spm`, and is refused
-  in the other modes, whose pairs do not record the 5' ends of the mates. The
-  log gives the shift (`Nucleosome shift: 73 bp (strand cross-correlation peak
-  at 146 bp).`), and the cool map, at every resolution, stores it in its
-  metadata: `nucleosome_shift_bp`, `nucleosome_shift_source` and
+  cool map is built: by default, 73 bp in a run with `-e mnase` and `-m 5spm`,
+  and nothing in other runs; `auto` estimates the shift from the strand
+  cross-correlation of the 5' ends of the final pairs of such a run (half the
+  lag at which it peaks, 73 bp when that is outside 100 to 200 bp), and shifts
+  nothing in other runs either; a number of bp, up to 200, shifts the pairs of
+  any run in mapping mode `5spm`, and is refused in the other modes, whose
+  pairs do not record the 5' ends of the mates. The log gives the shift
+  (`Nucleosome shift: 73 bp (default for -e mnase -m 5spm).`), and the cool
+  map, at every resolution, stores it in its metadata: `nucleosome_shift_bp`,
+  `nucleosome_shift_source` (`default`, `auto` or `user`) and, estimated,
   `nucleosome_fragment_length_bp`. The pairs files keep the positions as
   aligned; graal, bg2 and metacool maps are not shifted, and a run without a
   shift writes its cool map as before, with `cooler cload pairs`. In the API,
-  `full_pipeline(nucleosome_shift="auto")`, and the module `hicstuff.mnase`.
-  See [Micro-C libraries](guides/micro-c.md).
-  ([#154](https://github.com/koszullab/hicstuff/pull/154))
+  `full_pipeline(nucleosome_shift="default")`, and the module
+  `hicstuff.mnase`. See [Micro-C libraries](guides/micro-c.md).
+  ([#154](https://github.com/koszullab/hicstuff/pull/154), [#156](https://github.com/koszullab/hicstuff/pull/156))
 - The report of an MNase run (`-e mnase`) measures its nucleosomes on the 5'
   ends of its final pairs (`-m 5spm`), in the pass that counts its cis and
   trans pairs: the section `mnase` of `report.txt` (the fragment length F at
@@ -36,6 +37,49 @@ follow [semantic versioning](https://semver.org).
   aligned and shifted), and the section Nucleosomes of its page. The report of
   an MNase run in another mapping mode says to map with `-m 5spm`.
   ([#154](https://github.com/koszullab/hicstuff/pull/154))
+- `hicstuff nucleosomes` calls the nucleosomes of a library, and writes their
+  positions and coverage: from the pairs of a Micro-C library (`--pairs`),
+  each mate of which, moved along its strand by the nucleosome shift (73 bp
+  by default, or `--nucleosome-shift INT|auto`), gives the dyad of its
+  nucleosome, or from the BAM file of a paired-end MNase-seq library
+  (`--bam`), each fragment of which, within `--fragment-sizes` (130 to 200
+  bp, both included), gives one, at its centre. It writes
+  `<prefix>.nucleosome_positions.bw`, each dyad spread over 40 bp, and
+  `<prefix>.nucleosome_coverage.bw`, the DNA each nucleosome protects
+  (`--coverage/--no-coverage`, on with `--pairs` and off with `--bam` by
+  default), both in counts per million dyads at 1 bp, and
+  `<prefix>.nucleosomes.bed`, the nucleosomes called, BED6+4, with their
+  signal, prominence, peak-to-flank ratio and fuzziness: the peaks of the
+  counts of dyads smoothed with a Gaussian of 15 bp, at least 100 bp apart.
+  It replaces the lab's R scripts, which called the nucleosomes of one
+  chromosome. In the API, the module `hicstuff.nucleosomes`. See
+  [File formats](formats.md#nucleosomes).
+  ([#156](https://github.com/koszullab/hicstuff/pull/156))
+- `hicstuff pipeline` writes the tracks and calls of the nucleosomes of a run
+  with a nucleosome shift, by default every run with `-e mnase -m 5spm`, from
+  its final pairs, at the shift of its map, whatever its matrix:
+  `<prefix>.nucleosome_positions.bw`, `<prefix>.nucleosome_coverage.bw` and
+  `<prefix>.nucleosomes.bed`, as `hicstuff nucleosomes` writes them. The log
+  gives them in a new line, `Nucleosomes: 46010954 dyads, 70621 called (5.8
+  per kb, spacing 162 bp), h = 73 bp`. `--no-nucleosome-tracks` writes none,
+  and neither does a run without a shift, nor one whose `--nucleosome-shift
+  auto` finds no peak, as a library without nucleosomes leaves it: its log
+  says so, in a line that starts with `No nucleosome tracks nor calls:`. In
+  the API, `full_pipeline(nucleosome_tracks=True)`. See
+  [Micro-C libraries](guides/micro-c.md#nucleosome-tracks-and-calls).
+  ([#156](https://github.com/koszullab/hicstuff/pull/156))
+- `hicstuff pipeline` writes three orientation maps beside its cool map:
+  `<prefix>.same_strand.mcool` (`++` and `--` pairs), `<prefix>.inward.mcool`
+  (`+-`) and `<prefix>.outward.mcool` (`-+`), as the pairs record their
+  strands. They have the bins and resolutions of the map (`.cool` for a map
+  that is not zoomified), are shifted as it is, but are not balanced, and
+  hold the pairs before `--filter`, without their PCR duplicates with `-D`;
+  their metadata say their orientation. `--no-orientation-maps` writes none,
+  and so do graal, bg2, metacool and `--matrix none` runs. The log gives them
+  in a new line, `Orientation maps, unbalanced, of …`. In the API,
+  `full_pipeline(orientation_maps=True)`, and `split_pairs_by_orientation`.
+  See [File formats](formats.md#orientation-maps).
+  ([#156](https://github.com/koszullab/hicstuff/pull/156))
 - `hicstuff pipeline --sort-buffer SIZE` sets the memory of each sort of the
   pairs, 2 GB by default as before: a number and a unit (`8G`), or a
   percentage of the memory (`50%`), as `sort -S` takes it, checked before the
@@ -54,16 +98,23 @@ follow [semantic versioning](https://semver.org).
 
 ### Changed
 
+- hicstuff depends on pyBigWig, 0.3.23 or newer, which writes the
+  nucleosome tracks in bigWig. PyPI has wheels of it for Linux on x86-64
+  alone, with Python 3.10 to 3.13: elsewhere, `pip install hicstuff` builds
+  it, with a C compiler and the zlib headers (see
+  [Installation](installation.md#platforms-that-need-a-compiler)). Conda
+  installs it from bioconda, and the Docker image holds bioconda's.
+  ([#156](https://github.com/koszullab/hicstuff/pull/156))
 - `hicstuff pipeline -e mnase` (or `dnase`), in any case, names the nuclease in
   the log's header, `enzyme: mnase`, rather than `100`, and so does the
   `enzyme` of the run's report; the line that says it cuts the genome into
   chunks of 100 bp is in the log file, after the header. `full_pipeline` takes
   `mnase` and `dnase` as the command does, rather than only `enzyme=100`.
   ([#154](https://github.com/koszullab/hicstuff/pull/154))
-- `hicstuff pipeline -e mnase -m 5spm` writes its cool map shifted, by the
-  shift it estimates (`--nucleosome-shift auto`, the default, see Added);
-  `--nucleosome-shift none` writes it as before.
-  ([#154](https://github.com/koszullab/hicstuff/pull/154))
+- `hicstuff pipeline -e mnase -m 5spm` writes its cool map shifted, by 73 bp
+  (the default of `--nucleosome-shift`, see Added); `--nucleosome-shift none`
+  writes it as before.
+  ([#154](https://github.com/koszullab/hicstuff/pull/154), [#156](https://github.com/koszullab/hicstuff/pull/156))
 - Iterative mapping (`hicstuff pipeline -m iterative`, `hicstuff iteralign`,
   `iterative_align` in `hicstuff.iteralign` and `hicstuff.bwamem`) truncates
   the reads to 40 bp in its first round, rather than 20, then extends them by

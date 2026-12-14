@@ -135,7 +135,8 @@ _RUN_ENZYME = (
 )
 
 #: The nucleosome shift of a run's cool matrix, as its log gives it
-#: (hicstuff.pipeline), and where it comes from: given, or estimated.
+#: (hicstuff.pipeline), and where it comes from: given, the default, or
+#: estimated.
 _NUCLEOSOME_SHIFT = re.compile(r"Nucleosome shift: (\d+) bp \((.+)\)")
 
 #: The final pairs a run may leave, after the removal of PCR duplicates, after
@@ -542,14 +543,27 @@ def _contig_lengths(contigs):
     return dict(zip(table["contig"], table["length"], strict=True))
 
 
+def _shift_source(told):
+    """Where a nucleosome shift comes from, as the parenthesis of the log's
+    ``Nucleosome shift:`` line tells it: user (given by
+    --nucleosome-shift), default (the default of -e mnase -m 5spm), or auto,
+    estimated, or the default auto falls back on when the estimate tells
+    none (default, as the strand cross-correlation tells none)."""
+    if told.startswith("given"):
+        return "user"
+    if told.startswith("default for"):
+        return "default"
+    return "auto"
+
+
 def _run_shift(lines, matrix):
     """The nucleosome shift of the run's cool matrix, in bp, and where it
-    comes from, auto or user: from the run's log, or else the metadata of its
-    cool matrix; None and None for a run without one."""
+    comes from, default, auto or user: from the run's log, or else the
+    metadata of its cool matrix; None and None for a run without one."""
     for line in lines:
         match = _NUCLEOSOME_SHIFT.search(line)
         if match is not None:
-            return int(match[1]), "user" if match[2].startswith("given") else "auto"
+            return int(match[1]), _shift_source(match[2])
     if matrix is not None and _matrix_format(matrix) in ("cool", "mcool"):
         import cooler
 
