@@ -484,7 +484,10 @@ def run_command(args):
 
 def plain(output):
     """A command's output, without the box rich-click draws around an error,
-    on one line."""
+    on one line. rich-click forces a terminal, hence ANSI styling, when
+    GITHUB_ACTIONS or FORCE_COLOR is set: the escape codes are stripped too,
+    as test_synthetic_cli.text does."""
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
     return " ".join(re.sub("[\u2500-\u257f]", " ", output).split())
 
 
