@@ -109,6 +109,7 @@ click.rich_click.OPTION_GROUPS = {
                 "--no-cleanup",
                 "--nucleosome-shift",
                 "--nucleosome-tracks",
+                "--orientation-maps",
                 "--outdir",
                 "--quality-min",
                 "--remove-centromeres",
@@ -1177,6 +1178,15 @@ class _NucleosomeShift(click.ParamType):
     "<prefix>.nucleosome_coverage.bw and <prefix>.nucleosomes.bed.",
 )
 @click.option(
+    "--orientation-maps/--no-orientation-maps",
+    default=True,
+    show_default=True,
+    help="Beside a cool matrix, write three more, unbalanced, with its bins and resolutions, of "
+    "the pairs of each orientation before --filter (without their PCR duplicates with -D), "
+    "shifted as the matrix is: <prefix>.same_strand.mcool (++ and --), <prefix>.inward.mcool "
+    "(+-) and <prefix>.outward.mcool (-+); .cool for a matrix that is not zoomified.",
+)
+@click.option(
     "-o",
     "--outdir",
     default=None,
@@ -1268,6 +1278,7 @@ def pipeline(
     aligner_backend,
     nucleosome_shift,
     nucleosome_tracks,
+    orientation_maps,
 ):
     """Run the full Hi-C pipeline from FASTQ to contact matrix, or to pairs with -M none.
 
@@ -1390,6 +1401,7 @@ def pipeline(
             sequences=not no_sequences,
             nucleosome_shift=nucleosome_shift,
             nucleosome_tracks=nucleosome_tracks,
+            orientation_maps=orientation_maps,
         )
     except hpi.DefaultMatrixError as error:
         # Found once the genome is read: the default matrix, metacool from

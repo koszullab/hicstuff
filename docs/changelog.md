@@ -68,6 +68,18 @@ follow [semantic versioning](https://semver.org).
   the API, `full_pipeline(nucleosome_tracks=True)`. See
   [Micro-C libraries](guides/micro-c.md#nucleosome-tracks-and-calls).
   ([#156](https://github.com/koszullab/hicstuff/pull/156))
+- `hicstuff pipeline` writes three orientation maps beside its cool map:
+  `<prefix>.same_strand.mcool` (`++` and `--` pairs), `<prefix>.inward.mcool`
+  (`+-`) and `<prefix>.outward.mcool` (`-+`), as the pairs record their
+  strands. They have the bins and resolutions of the map (`.cool` for a map
+  that is not zoomified), are shifted as it is, but are not balanced, and
+  hold the pairs before `--filter`, without their PCR duplicates with `-D`;
+  their metadata say their orientation. `--no-orientation-maps` writes none,
+  and so do graal, bg2, metacool and `--matrix none` runs. The log gives them
+  in a new line, `Orientation maps, unbalanced, of …`. In the API,
+  `full_pipeline(orientation_maps=True)`, and `split_pairs_by_orientation`.
+  See [File formats](formats.md#orientation-maps).
+  ([#156](https://github.com/koszullab/hicstuff/pull/156))
 
 ### Changed
 

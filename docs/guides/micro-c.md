@@ -166,6 +166,17 @@ report's F and repeat length tell whether it has nucleosomes.
 shift, from the run's pairs, and from the BAM file of a paired-end MNase-seq
 library.
 
+## Orientation maps
+
+Beside its map, a run writes the maps of the pairs of each orientation:
+`<prefix>.same_strand.mcool` (`++` and `--`), `<prefix>.inward.mcool` (`+-`)
+and `<prefix>.outward.mcool` (`-+`), unbalanced, of the pairs before
+`--filter` ([File formats](../formats.md#orientation-maps)). They are shifted
+as the map is, so that together they add up to it, pixel by pixel. A pair
+keeps the orientation of its reads: a `+-` pair whose 5' ends are closer than
+2h, whose mates cross once shifted, stays in the inward map, at the two dyads
+the map counts it at.
+
 ## What is not shifted
 
 - The pairs files keep the positions as aligned: their 5' ends.

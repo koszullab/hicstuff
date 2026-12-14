@@ -111,6 +111,42 @@ every resolution of a `.mcool` (`cooler info --metadata`):
 
 The cool map of a run without a shift has none of these keys.
 
+### Orientation maps { #orientation-maps }
+
+Beside its cool map, a run writes three more, unless
+`--no-orientation-maps`: the maps of the pairs of each orientation, as the
+pairs file records the strands of their mates, the mate first in the genome
+first.
+
+| File | Its pairs |
+|---|---|
+| `<prefix>.same_strand.mcool` | `++` and `--`: the two mates face the same way |
+| `<prefix>.inward.mcool` | `+-`: the mates face each other |
+| `<prefix>.outward.mcool` | `-+`: the mates face away from each other |
+
+- They have the bins of the cool map, and its resolutions: a `.mcool` for a
+  zoomified map, a `.cool` otherwise, one bin per fragment or the bins of
+  `--binning`. Without `--prefix`, they are named after the map:
+  `abs_fragments_contacts_weighted.same_strand.mcool`, …
+- They are not balanced: they hold raw counts, without a `weight` column.
+- They hold the pairs before `--filter`, without their PCR duplicates with
+  `-D`: the three together hold every pair of the map, and those that
+  `--filter` removed from it, the uncuts (`+-` pairs closer than its
+  threshold), the loops (`-+` pairs, likewise) and the weirds (`++` and `--`
+  pairs within one fragment).
+- A run shifted to the dyads of its nucleosomes (`--nucleosome-shift`, see
+  [Micro-C libraries](guides/micro-c.md)) shifts them as its map. A pair stays
+  in the map of its orientation as sequenced, even where its mates cross once
+  shifted.
+- Their metadata hold their orientation, `orientation`: `++,--`, `+-` or
+  `-+`, beside the nucleosome shift of the run's map.
+
+graal, bg2, metacool and `--matrix none` runs write none. The log gives them in
+one line: `Orientation maps, unbalanced, of the pairs before --filter, without
+their 1204 PCR duplicates: sample.same_strand.mcool (35442 pairs),
+sample.inward.mcool (40212 pairs), sample.outward.mcool (30318 pairs).`, or of
+`the final pairs` without `--filter`.
+
 ## metacool
 
 From 50,000 contigs in the map, as a metagenome assembly may have, or with

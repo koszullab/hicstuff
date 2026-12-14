@@ -19,7 +19,7 @@ import subprocess as sp
 import sys
 import time
 from datetime import datetime
-from os.path import join
+from os.path import basename, join
 from shutil import which
 
 import click
@@ -866,6 +866,17 @@ def filter_pcr_dup(pairs_idx_file, filtered_file):
     filtered_file : str
         Path to the output pairs file after removing duplicates.
     """
+    reads_count, filter_count = _remove_pcr_duplicates(pairs_idx_file, filtered_file)
+    logger.info(
+        f"{100 * round(filter_count / reads_count, 3):.1f}% PCR duplicates have been filtered out ({filter_count}/{reads_count} pairs)"
+    )
+    logger.info(f"{reads_count - filter_count} pairs remaining after removing PCR duplicates")
+
+
+def _remove_pcr_duplicates(pairs_idx_file, filtered_file):
+    """Write the pairs of a pairs file sorted by COORD_SORT_KEYS without their
+    PCR duplicates, the pairs at the coordinates of the pair before them (see
+    filter_pcr_dup), and return the pairs read and the duplicates left out."""
     # Keep count of how many reads are filtered
     filter_count = 0
     reads_count = 0
@@ -906,10 +917,119 @@ def filter_pcr_dup(pairs_idx_file, filtered_file):
             else:
                 filt_writer.writerow(pair)
                 prev = pair
-        logger.info(
-            f"{100 * round(filter_count / reads_count, 3):.1f}% PCR duplicates have been filtered out ({filter_count}/{reads_count} pairs)"
-        )
-        logger.info(f"{reads_count - filter_count} pairs remaining after removing PCR duplicates")
+    return reads_count, filter_count
+
+
+#: The orientation maps of a run, after its prefix, and the orientations of
+#: the pairs each holds: the strands of their mates as the pairs record them,
+#: the mate first in the genome first. ++ and -- pairs face the same way,
+#: +- pairs inwards, -+ pairs outwards.
+ORIENTATION_MAPS = {"same_strand": ("++", "--"), "inward": ("+-",), "outward": ("-+",)}
+
+
+def split_pairs_by_orientation(pairs_file, out_files):
+    """Write the pairs of a pairs file to one file per orientation map
+    (ORIENTATION_MAPS), by the strands of their mates as the file records
+    them, each with the file's header.
+
+    Parameters
+    ----------
+    pairs_file : str
+        The pairs, plain or compressed with gzip.
+    out_files : dict
+        The file of each orientation map, by its name in ORIENTATION_MAPS.
+
+    Returns
+    -------
+    dict
+        The pairs written to each file, by the name of its map.
+    """
+    maps = {
+        strands: name for name, orientations in ORIENTATION_MAPS.items() for strands in orientations
+    }
+    counts = dict.fromkeys(out_files, 0)
+    handles = {name: open(path, "w") for name, path in out_files.items()}
+    try:
+        with hmn.open_pairs(pairs_file) as pairs:
+            for line in pairs:
+                if line.startswith("#"):
+                    for handle in handles.values():
+                        handle.write(line)
+                    continue
+                fields = line.split("\t", 7)
+                name = maps.get(fields[5] + fields[6].rstrip("\n")) if len(fields) > 6 else None
+                if name in handles:
+                    handles[name].write(line)
+                    counts[name] += 1
+    finally:
+        for handle in handles.values():
+            handle.close()
+    return counts
+
+
+def _write_orientation_maps(
+    pairs_file,
+    maps,
+    split_files,
+    binning,
+    fragments_list,
+    info_contigs,
+    exclude,
+    shift,
+    shift_metadata,
+    tmp_dir,
+    zoomified_cools=None,
+):
+    """Write the orientation maps of a run (ORIENTATION_MAPS): a cool matrix
+    of the pairs of each orientation, with the bins of the run's cool matrix,
+    zoomified as it is, shifted as it is, but not balanced. The metadata of
+    each hold its orientations (orientation: "++,--", "+-" or "-+") beside the
+    nucleosome shift of the run's matrix.
+
+    Parameters
+    ----------
+    pairs_file : str
+        The pairs the maps are built from.
+    maps : dict
+        The file of each map, by its name in ORIENTATION_MAPS: a .cool, or a
+        .mcool to zoomify.
+    split_files : dict
+        The pairs file of each map, written there.
+    binning, fragments_list, info_contigs, exclude : see full_pipeline
+    shift, shift_metadata : see pairs2cool
+    tmp_dir : str
+        The temporary directory.
+    zoomified_cools : dict
+        Where the cool matrix of each map zoomified into its .mcool is written
+        first, by its name.
+
+    Returns
+    -------
+    dict
+        The pairs of each map, by its name.
+    """
+    counts = split_pairs_by_orientation(pairs_file, split_files)
+    for name, path in maps.items():
+        cool = zoomified_cools[name] if zoomified_cools else path
+        if not _binned(binning):
+            pairs2cool(
+                split_files[name], cool, fragments_list, exclude, shift, shift_metadata, tmp_dir
+            )
+        else:
+            pairs2binnedcool(
+                split_files[name],
+                cool,
+                binning,
+                info_contigs,
+                exclude,
+                shift,
+                shift_metadata,
+                tmp_dir,
+            )
+        _store_metadata(cool, {"orientation": ",".join(ORIENTATION_MAPS[name])})
+        if zoomified_cools:
+            cool2mcool(cool, path)
+    return counts
 
 
 def sort_and_compress_pairs(pairs_file, out_file, tmp_dir=None, threads=1):
@@ -2090,6 +2210,7 @@ def full_pipeline(
     sequences=True,
     nucleosome_shift="default",
     nucleosome_tracks=True,
+    orientation_maps=True,
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -2282,6 +2403,19 @@ def full_pipeline(
         cross-correlation, as a library without nucleosomes leaves it: the
         log says so. Existing files are refused when the run starts, unless
         force is set.
+    orientation_maps : bool
+        Whether a run whose matrix is cool writes three more cool matrices
+        beside it, its orientation maps, of the pairs of each orientation
+        (ORIENTATION_MAPS): same strand (++ and --), inward (+-) and outward
+        (-+), as the pairs record the strands of their mates, the mate first
+        in the genome first. They have the bins of the cool matrix, are
+        zoomified as it is, and shifted as it is (nucleosome_shift), but not
+        balanced; they are built from the pairs before filter_events, their
+        PCR duplicates removed with pcr_duplicates: <prefix>.same_strand.mcool,
+        <prefix>.inward.mcool and <prefix>.outward.mcool, or .cool for a
+        matrix that is not zoomified, and without a prefix
+        abs_fragments_contacts_weighted.same_strand.mcool, … Existing files
+        are refused when the run starts, unless force is set.
     """
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
@@ -2709,6 +2843,22 @@ def full_pipeline(
             mat = _out_file("abs_fragments_contacts_weighted.txt")
         if mat_fmt not in ("graal", "none"):
             mat = _out_file("abs_fragments_contacts_weighted." + mat_fmt)
+    # The orientation maps of a cool matrix, of the pairs before --filter: those
+    # that exist are refused now, as the matrix is
+    orientation_files = orientation_split = orientation_cools = pairs_unfiltered_pcr = None
+    if orientation_maps and mat_fmt == "cool":
+        stem = "" if prefix else "abs_fragments_contacts_weighted."
+        extension = "mcool" if zoomified else "cool"
+        orientation_files = {
+            name: _out_file(f"{stem}{name}.{extension}") for name in ORIENTATION_MAPS
+        }
+        orientation_split = {
+            name: _tmp_file(f"valid_idx_{name}.pairs") for name in ORIENTATION_MAPS
+        }
+        if zoomified:
+            orientation_cools = {name: _tmp_file(f"{name}.cool") for name in ORIENTATION_MAPS}
+        if filter_events and pcr_duplicates:
+            pairs_unfiltered_pcr = _tmp_file("valid_idx_unfiltered_pcrfree.pairs")
     # Define what input files are given
     if start_stage == 0:
         reads1, reads2 = for_files[0], rev_files[0]
@@ -3082,6 +3232,38 @@ def full_pipeline(
             tmp_dir=tmp_dir,
         )
 
+    # The orientation maps, unbalanced: of the pairs before --filter, without
+    # their PCR duplicates with -D, shifted as the cool matrix is
+    if orientation_files is not None:
+        source, told = use_pairs, "the final pairs"
+        if filter_events:
+            source, told = pairs_idx, "the pairs before --filter"
+            if pcr_duplicates:
+                _, removed = _remove_pcr_duplicates(pairs_idx, pairs_unfiltered_pcr)
+                source = pairs_unfiltered_pcr
+                told += f", without their {removed} PCR duplicates"
+        counts = _write_orientation_maps(
+            source,
+            orientation_files,
+            orientation_split,
+            binning,
+            fragments_list,
+            info_contigs,
+            exclude,
+            shift,
+            shift_metadata,
+            tmp_dir,
+            orientation_cools,
+        )
+        logger.info(
+            "Orientation maps, unbalanced, of %s: %s.",
+            told,
+            ", ".join(
+                f"{basename(path)} ({counts[name]} pairs)"
+                for name, path in orientation_files.items()
+            ),
+        )
+
     # Get stats on the pipeline
     try:
         logger.info("Fetching mapping and pairing stats")
@@ -3126,6 +3308,10 @@ def full_pipeline(
             bam2,
             # The concatenated fastq files of several pairs of files
             *reads_cat,
+            # The pairs and the cool matrices the orientation maps are made from
+            *(orientation_split or {}).values(),
+            *(orientation_cools or {}).values(),
+            *([pairs_unfiltered_pcr] if pairs_unfiltered_pcr else []),
         ]
         # The genome sequence and the index this run wrote, if any
         if genome_dir is not None:
