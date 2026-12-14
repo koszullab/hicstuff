@@ -42,6 +42,7 @@ follow [semantic versioning](https://semver.org).
   run starts. Pairs that do not fit are sorted in parts, in the temporary
   directory, then merged. In the API, `full_pipeline(sort_buffer=)`, and
   `buffer` of `pairs2matrix` and `sort_and_compress_pairs`.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 - `hicstuff.bwamem.paired_alignments` aligns read pairs with `bwa mem -5SPM`,
   with the bwa program or pybwa, for a block that reads the primary alignment
   of each mate, pair by pair, in the order of the FASTQ files.
@@ -49,6 +50,7 @@ follow [semantic versioning](https://semver.org).
   format, as it is. `hicstuff.io.sort_pairs`, `hicstuff.pipeline.filter_pcr_dup`
   and `hicstuff.filter.filter_events` return the number of pairs they write,
   and `sort_pairs` takes `sorted_by`, the keys its `#sorted` line names.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 
 ### Changed
 
@@ -80,6 +82,7 @@ follow [semantic versioning](https://semver.org).
   which writes them in the order of the reads (`valid.pairs` says `#sorted:
   none`). Its outputs, log and report are those of the run before (see
   Performance).
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 - In mapping mode 5spm, pybwa (`--aligner-backend python`) stops on mates
   named differently, and at the end of the shorter FASTQ file, as the bwa
   program does: it aligned every read of each file, and left the reads
@@ -87,6 +90,7 @@ follow [semantic versioning](https://semver.org).
   "R1.fq.gz has fewer reads than R2.fq.gz: bwa mem leaves out the reads of
   R2.fq.gz after the last of R1.fq.gz." `hicstuff.bwamem.align_pairs` writes
   its BAM files in the order of the reads, rather than sorted by read name.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 - `hicstuff pipeline` sorts its pairs once, by `chr1`, `chr2`, `pos1`, `pos2`,
   `strand1`, `strand2`, before it filters them, and compresses its last pairs
   file as it is into the output directory: it sorted them by `chr1`, `pos1`,
@@ -98,6 +102,7 @@ follow [semantic versioning](https://semver.org).
   `--no-cleanup`, the last pairs file stays in the temporary directory, as the
   others do. `sort_pairs` compares strands byte by byte, rather than in
   dictionary order first, which orders `+` and `-` alike.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 
 ### Fixed
 
@@ -112,6 +117,7 @@ follow [semantic versioning](https://semver.org).
 - `hicstuff pipeline -S pairs_idx` from indexed pairs in the output
   directory, named as the run's final pairs (`out/valid_idx.pairs`), keeps
   them: the run replaced them with its own pairs, then deleted them.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 
 ### Performance
 
@@ -130,6 +136,7 @@ follow [semantic versioning](https://semver.org).
   decompresses the BAM files on `--threads` threads; the pairs are sorted
   once rather than twice; and the steps count the pairs they write, rather
   than the run reading the files again.
+  ([#157](https://github.com/koszullab/hicstuff/pull/157))
 
 ## [4.2.0] - 2026-12-11
 
