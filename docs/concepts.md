@@ -129,7 +129,8 @@ no ligation can give. The two thresholds are estimated from the library; see
 [Filtering 3C events](guides/filter.md).
 
 **PCR duplicates** are pairs with the same coordinates, strands and fragments
-for both mates. `--duplicates` keeps one of each.
+for both mates. `--duplicates` keeps one of each; `--umi`, for a library with
+a UMI at the end of its read names, one of each UMI.
 
 ## Contact map formats
 

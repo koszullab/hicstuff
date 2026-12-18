@@ -86,6 +86,7 @@ click.rich_click.OPTION_GROUPS = {
                 "--binning",
                 "--distance-law",
                 "--duplicates",
+                "--umi",
                 "--enzyme",
                 "--filter",
                 "--plot",
@@ -1077,6 +1078,14 @@ class _SortBuffer(click.ParamType):
 @click.option("-d", "--distance-law", is_flag=True, help="Generate a distance law output file.")
 @click.option("-D", "--duplicates", is_flag=True, help="Filter PCR duplicates.")
 @click.option(
+    "--umi",
+    is_flag=True,
+    help="Filter PCR duplicates by UMI (sets -D): pairs at the same coordinates are duplicates "
+    "only if their read names end with the same UMI, @<read>_<UMI> (umi_tools extract, "
+    "autobcl2fastq) or @<read>:<UMI>, the 8th field of an Illumina name (BCL Convert). The "
+    "first read of each input must carry one.",
+)
+@click.option(
     "-e",
     "--enzyme",
     default=None,
@@ -1305,6 +1314,7 @@ def pipeline(
     sort_buffer,
     nucleosome_tracks,
     orientation_maps,
+    umi,
 ):
     """Run the full Hi-C pipeline from FASTQ to contact matrix, or to pairs with -M none.
 
@@ -1391,6 +1401,13 @@ def pipeline(
         input1, input2 = hpi.split_inputs(inputs, start_stage)
     except ValueError as error:
         raise click.UsageError(str(error)) from None
+    # Duplicates removed by UMI need reads that carry one: the first read of
+    # each input tells it, before the run starts
+    if umi:
+        try:
+            hpi._check_umis(input1 + input2, start_stage)
+        except ValueError as error:
+            raise click.UsageError(str(error)) from None
     try:
         hpi.full_pipeline(
             genome=genome,
@@ -1429,6 +1446,7 @@ def pipeline(
             sort_buffer=sort_buffer,
             nucleosome_tracks=nucleosome_tracks,
             orientation_maps=orientation_maps,
+            umi=umi,
         )
     except hpi.DefaultMatrixError as error:
         # Found once the genome is read: the default matrix, metacool from
