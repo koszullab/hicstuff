@@ -62,6 +62,7 @@ patterns. See [Several pairs of FASTQ files](guides/pipeline.md#several-pairs-of
 | `-s, --size` | `0` | Minimum contig size in bp: shorter contigs, and the pairs with a mate on them, are left out. |
 | `-f, --filter` | off | Remove the uncuts, loops and impossible pairs. Needs a restriction enzyme: given, or inferred from the reads. Refused with a chunk size, `mnase` or `dnase` (in any case), which cut at no site, and when no enzyme stands out in the reads. |
 | `-D, --duplicates` | off | Remove the PCR duplicates. |
+| `--umi` | off | Remove the PCR duplicates by UMI (sets `-D`): pairs at the same coordinates are duplicates only if their read names end with the same UMI, `@<read>_<UMI>` as umi_tools extract and autobcl2fastq write it, or `@<read>:<UMI>`, the 8th field of an Illumina name, as BCL Convert writes it (dual UMIs joined by `+`). The UMIs are compared whole, without a mismatch. The first read of each input must carry one: the run refuses to start otherwise. See [PCR duplicates by UMI](guides/filter.md#by-umi). |
 | `-M, --matrix` | `cool`, or `metacool` from 50,000 contigs | Format of the contact map: `cool`, `metacool`, `bg2` or `graal`; or `none`, for no map: the run ends with its pairs file. `metacool` is [metacooler](https://pypi.org/project/metacooler/)'s cool file for metagenomes, made by `metacooler create pairs`: one bin per fragment, or the bins of `--binning`, but neither zoomified nor balanced. It is the default from 50,000 contigs in the map (those that `--size` and `--exclude` keep), with or without `--binning`, and the run warns of it: cooler is slow to write a cool file of that many contigs. `-M cool` writes the cool file all the same, and warns that it is slow. `-z true` and `--balancing-args`, options of the cool map, are refused with `metacool`, given or by default; `--binning`, `--balancing-args` and `--exclude` with `none`; all but for `--binning 0` and blank values. |
 | `--no-sequences` | off | Store the md5 of each contig of a metacool map alone, not its bases. By default, a metacool map stores the sequences of its contigs (those of the map alone), read from the genome, a quarter of a byte per base, as `metacooler create pairs --fasta` stores them: metaTOR and metacooler then read them without the genome (`metator pipeline MAP.metacool`, with no `--assembly`). Refused with the other formats, which store none, given or by default: with fewer than 50,000 contigs in the map, the default format is `cool`, and `--no-sequences` is refused once the genome is read, before the reads are aligned. |
 | `-b, --binning` | `0` | Bin the cool or metacool map: a bin size in bp (`1000`), or a BED file of bins (`bins.bed`: contig, start and end, tab-separated, no header line), whose bins on the contigs of the map are its bins; `0` keeps one bin per fragment. The pairs are binned from their positions. A BED file is checked before the run starts, and against the genome before the reads are aligned: its bins must be on contigs of the genome and end within them. |
@@ -106,6 +107,9 @@ hicstuff pipeline -m 5spm -e DpnII -g genome.fa -o out/ lib1_*_R1.fq.gz lib1_*_R
 
 # A Micro-C library, binned at 100 bp and up, its contacts moved to the dyads
 hicstuff pipeline -m 5spm -e mnase -b 100 -t 8 -D -g genome.fa -o out/ R1.fq.gz R2.fq.gz
+
+# A library with UMIs in its read names (@<read>_<UMI>): duplicates by UMI
+hicstuff pipeline -m 5spm -e DpnII -f --umi -g genome.fa -o out/ R1.fq.gz R2.fq.gz
 ```
 
 ## Processing

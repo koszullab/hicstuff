@@ -113,6 +113,49 @@ INFO :: 0.0% PCR duplicates have been filtered out (0/290 pairs)
 INFO :: 290 pairs remaining after removing PCR duplicates
 ```
 
+### By UMI
+
+A library whose molecules were tagged with a UMI (unique molecular
+identifier) before amplification tells PCR duplicates from other molecules
+that happen to share their coordinates: those are frequent where contacts are
+dense, at short range or in a deeply sequenced library. `--umi` removes the
+PCR duplicates by UMI, and sets `--duplicates`: among the pairs at the same
+coordinates, it keeps the first pair of each UMI. The coordinates still
+count: a UMI of 9 bases takes 262,144 values, too few to tell the molecules
+of a library apart on its own.
+
+The UMI ends the read name of both mates, as the demultiplexing wrote it:
+
+| Read name | Written by |
+|---|---|
+| `@VH01234:12:AAAKWNFM5:1:1101:1000:2000_ACGTACGTA` | umi_tools extract, autobcl2fastq |
+| `@A00123:8:HV2KTDSXY:1:1101:1000:2000:ACGTAC` | BCL Convert, in the 8th field |
+| `@A00123:8:HV2KTDSXY:1:1101:1000:2000:ACGTAC+TTGANN` | BCL Convert, dual UMIs |
+
+UMIs are bases `A`, `C`, `G`, `T` or `N`, compared whole: two UMIs a
+sequencing error apart are two molecules, as `samtools markdup` tells them
+with `--barcode-rgx`. After a colon, the UMI is the 8th field of an Illumina
+name, and no other: the index that ends a FASTQ comment joined to the name
+(`…:2000_1:N:0:ACGTACGT`) is not read as one. The run reads the UMI in the pairs' read names, which
+keep the read names of the FASTQ files (without their comment, after the
+first space), whatever the mapping mode: mode `cutsite` adds the pieces'
+numbers after it (`_ACGTACGTA:01`), which are left out. Before it starts, the
+run checks that the first read of each input carries a UMI, and refuses to
+start otherwise: a run of a library without UMIs takes `--duplicates` alone.
+
+The log says how many pairs the UMIs kept, which `--duplicates` alone would
+have removed, and warns of pairs whose read names carry no UMI, compared with
+each other by their coordinates alone, should some reads of the library carry
+none (`<n> pairs compared for their UMI carry none at the end of their read
+names …`):
+
+```console
+INFO :: Removing PCR duplicates by UMI: the pairs at the same coordinates with the same UMI in their read names
+INFO :: 2.6% PCR duplicates have been filtered out (150/5880 pairs)
+INFO :: 150 pairs kept for their UMI: at the coordinates of a pair before them, but with another UMI
+INFO :: 5730 pairs remaining after removing PCR duplicates
+```
+
 ## From Python
 
 ```python

@@ -212,6 +212,7 @@ half the reads aligned.
 | `--size N` (`-s`) | Contigs shorter than N bp, and the pairs with a mate on them |
 | `--filter` (`-f`) | Uncuts, loops and impossible pairs, with thresholds estimated from the library |
 | `--duplicates` (`-D`) | PCR duplicates: one pair is kept among those with the same coordinates |
+| `--umi` | PCR duplicates by UMI: one pair of each UMI is kept among those with the same coordinates (see [PCR duplicates](filter.md#by-umi)) |
 | `--exclude chrM,2u` (`-E`) | These chromosomes, from the cool and metacool files only |
 
 `--filter` needs a restriction enzyme: with a fragment size, `mnase` or

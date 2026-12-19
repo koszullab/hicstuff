@@ -19,6 +19,7 @@ import shutil as st
 import subprocess as sp
 import sys
 import time
+import zlib
 from datetime import datetime
 from os.path import basename, join
 from shutil import which
@@ -1156,31 +1157,78 @@ class DefaultMatrixError(ValueError):
         )
 
 
-def _filter_pcr_dup_rows(pairs, filtered, prev):
-    """Copy the pairs of the lines of an iterable that do not repeat the
-    coordinates of the pair kept before them, read and written with the csv
+class _Duplicates:
+    """The PCR duplicates of the pairs of a pairs file sorted by
+    COORD_SORT_KEYS, read one after the other (see filter_pcr_dup).
+
+    A pair at the coordinates of the pair kept before it, every column but
+    readID, is its duplicate; with umi, only if its read name carries the UMI
+    of a pair kept at these coordinates (see hicstuff.io.read_umi): the first
+    pair of each UMI is kept. The UMIs are only read at coordinates where a
+    second pair comes. A pair whose name carries no UMI is compared with those
+    that carry none, as samtools markdup compares them.
+
+    ``coords`` and ``first`` are the coordinates of the pairs last read and
+    the read name of the first pair at them; ``umis``, the UMIs of the pairs
+    kept at them, once a second pair comes. Counts: ``read``, the pairs read;
+    ``filtered``, the duplicates; ``kept_for_umi``,
+    the pairs kept at the coordinates of a pair before them for their UMI;
+    ``no_umi``, the pairs whose UMI was read, and whose name carries none.
+    """
+
+    __slots__ = ("coords", "filtered", "first", "kept_for_umi", "no_umi", "read", "umi", "umis")
+
+    def __init__(self, umi=False):
+        self.umi = umi
+        self.coords = self.first = self.umis = None
+        self.read = self.filtered = self.kept_for_umi = self.no_umi = 0
+
+    def _umi(self, name):
+        umi = hio.read_umi(name)
+        self.no_umi += umi is None
+        return umi
+
+    def repeats(self, name):
+        """Whether the pair named name, at the coordinates of the pair kept
+        before it, is a duplicate: always without UMIs, and with them if a
+        pair kept at these coordinates carries its UMI."""
+        if self.umi:
+            if self.umis is None:
+                self.umis = {self._umi(self.first)}
+            umi = self._umi(name)
+            if umi not in self.umis:
+                self.umis.add(umi)
+                self.kept_for_umi += 1
+                return False
+        self.filtered += 1
+        return True
+
+    def is_duplicate(self, name, coords):
+        """Whether the next pair, named name, at coords, is a duplicate."""
+        self.read += 1
+        if coords != self.coords:
+            self.coords, self.first, self.umis = coords, name, None
+            return False
+        return self.repeats(name)
+
+
+def _filter_pcr_dup_rows(pairs, filtered, duplicates):
+    """Copy the pairs of the lines of an iterable that are not PCR duplicates,
+    as duplicates, a _Duplicates, tells them, read and written with the csv
     module, which handles any line: one with quoted fields, or another number
-    of columns. prev holds the coordinates of the pair kept last, as a dict of
-    the columns but readID, or None. Return the numbers of pairs read and of
-    pairs filtered out."""
+    of columns. duplicates.coords holds the coordinates of the pairs read last,
+    as a tuple of the columns but readID, or None."""
     # Columns used for comparison of coordinates
     coord_cols = [col for col in _IDX_PAIRS_COLUMNS if col != "readID"]
     pair_reader = csv.DictReader(pairs, delimiter="\t", fieldnames=_IDX_PAIRS_COLUMNS)
     filt_writer = csv.DictWriter(filtered, delimiter="\t", fieldnames=_IDX_PAIRS_COLUMNS)
-    reads_count = filter_count = 0
     for pair in pair_reader:
-        reads_count += 1
-        # If coordinates are the same as before, skip pair
-        if prev is not None and all(pair[col] == prev[col] for col in coord_cols):
-            filter_count += 1
-            continue
-        # Else write pair and store new coordinates as previous
-        filt_writer.writerow(pair)
-        prev = pair
-    return reads_count, filter_count
+        coords = tuple(pair[col] for col in coord_cols)
+        if not duplicates.is_duplicate(pair["readID"], coords):
+            filt_writer.writerow(pair)
 
 
-def filter_pcr_dup(pairs_idx_file, filtered_file):
+def filter_pcr_dup(pairs_idx_file, filtered_file, umi=False):
     """
     Filter out PCR duplicates from a pairs file sorted by COORD_SORT_KEYS,
     using overrrepresented exact coordinates. If multiple fragments have two
@@ -1188,33 +1236,64 @@ def filter_pcr_dup(pairs_idx_file, filtered_file):
     the first in the file. A pair is a duplicate of the pair before it when
     every column but readID is the same.
 
+    With umi, the pairs at the same coordinates are duplicates only if they
+    carry the same UMI at the end of their read names (see
+    hicstuff.io.read_umi): the first pair of each UMI at these coordinates is
+    kept. A UMI alone, of a few bases, does not tell molecules apart: the
+    coordinates still do. The UMIs are compared as they are, without
+    tolerating a mismatch, as samtools markdup compares them.
+
     Parameters
     ----------
     pairs_idx_file : str
         Path to an indexed pairs file containing the Hi-C reads.
     filtered_file : str
         Path to the output pairs file after removing duplicates.
+    umi : bool
+        Whether the pairs at the same coordinates are duplicates only if they
+        carry the same UMI.
 
     Returns
     -------
     int
         The number of pairs kept.
     """
-    reads_count, filter_count = _remove_pcr_duplicates(pairs_idx_file, filtered_file)
+    if umi:
+        logger.info(
+            "Removing PCR duplicates by UMI: the pairs at the same coordinates with the same UMI "
+            "in their read names"
+        )
+    duplicates = _remove_pcr_duplicates(pairs_idx_file, filtered_file, umi=umi)
+    reads_count, filter_count = duplicates.read, duplicates.filtered
     logger.info(
         f"{100 * round(filter_count / reads_count, 3):.1f}% PCR duplicates have been filtered out ({filter_count}/{reads_count} pairs)"
     )
+    if umi:
+        logger.info(
+            f"{duplicates.kept_for_umi} pairs kept for their UMI: at the coordinates of a pair "
+            "before them, but with another UMI"
+        )
+        _warn_no_umi(duplicates)
     logger.info(f"{reads_count - filter_count} pairs remaining after removing PCR duplicates")
     return reads_count - filter_count
 
 
-def _remove_pcr_duplicates(pairs_idx_file, filtered_file):
+def _warn_no_umi(duplicates):
+    """Warn of the pairs compared for their UMI whose read names carry none."""
+    if duplicates.no_umi:
+        logger.warning(
+            f"{duplicates.no_umi} pairs compared for their UMI carry none at the end of their "
+            f"read names ({hio._UMI_FORMATS}): they were compared with the pairs without UMI at "
+            "their coordinates"
+        )
+
+
+def _remove_pcr_duplicates(pairs_idx_file, filtered_file, umi=False):
     """Write the pairs of a pairs file sorted by COORD_SORT_KEYS without their
-    PCR duplicates, the pairs at the coordinates of the pair before them (see
-    filter_pcr_dup), and return the pairs read and the duplicates left out."""
-    # Keep count of how many reads are filtered
-    filter_count = 0
-    reads_count = 0
+    PCR duplicates, the pairs at the coordinates of the pair before them, and
+    with umi, at its UMI (see filter_pcr_dup), and return the _Duplicates that
+    told them, with its counts."""
+    duplicates = _Duplicates(umi)
     # Store header lines
     header = hio.get_pairs_header(pairs_idx_file)
     with open(pairs_idx_file) as pairs, open(filtered_file, "w") as filtered:
@@ -1227,8 +1306,10 @@ def _remove_pcr_duplicates(pairs_idx_file, filtered_file):
         # compared as text: all but their read names. From the first other
         # line on, the csv module reads them, as it reads any line: a quoted
         # field may hold tabs, or even span lines. Lines are written as
-        # csv.DictWriter writes them, ending with \r\n.
+        # csv.DictWriter writes them, ending with \r\n. The coordinates are
+        # compared here, and duplicates only reads the pairs that repeat them.
         prev = None
+        reads_count = 0
         kept = []
         for line in pairs:
             if line == "\n":
@@ -1237,27 +1318,27 @@ def _remove_pcr_duplicates(pairs_idx_file, filtered_file):
             if line.count("\t") != 8 or '"' in line:
                 filtered.writelines(kept)
                 kept = []
-                if prev is not None:
-                    prev = dict(zip(_IDX_PAIRS_COLUMNS[1:], prev[1:].split("\t")))
-                n_read, n_filtered = _filter_pcr_dup_rows(
-                    itertools.chain([line], pairs), filtered, prev
-                )
-                reads_count += n_read
-                filter_count += n_filtered
+                duplicates.coords = None if prev is None else tuple(prev[1:].split("\t"))
+                _filter_pcr_dup_rows(itertools.chain([line], pairs), filtered, duplicates)
                 break
             reads_count += 1
             line = line.removesuffix("\n")
-            coords = line[line.index("\t") :]
+            tab = line.index("\t")
+            coords = line[tab:]
             if coords == prev:
-                filter_count += 1
-                continue
-            prev = coords
+                if duplicates.repeats(line[:tab]):
+                    continue
+            else:
+                prev = coords
+                if umi:
+                    duplicates.first, duplicates.umis = line[:tab], None
             kept.append(line + "\r\n")
             if len(kept) >= _PAIRS_BATCH:
                 filtered.writelines(kept)
                 kept = []
         filtered.writelines(kept)
-    return reads_count, filter_count
+    duplicates.read += reads_count
+    return duplicates
 
 
 #: The orientation maps of a run, after its prefix, and the orientations of
@@ -2459,6 +2540,71 @@ def _first_read_name(path):
     return re.sub(r"/[12]$", "", fields[0])
 
 
+def _first_bam_name(path):
+    """The name of the first read of a BAM file, without the /1 or /2 that
+    some aligners end it with, or None if the file holds no read."""
+    with ps.AlignmentFile(path, "rb", check_sq=False) as bam:
+        read = next(bam, None)
+    return None if read is None else hio.strip_mate_suffix(read.query_name)
+
+
+def _first_pair_name(path):
+    """The read name of the first pair of a pairs file, plain or compressed,
+    as the csv module reads it, or None if the file holds no pair."""
+    with hio.read_compressed(path) as handle:
+        for line in handle:
+            if line.startswith("#") or not line.strip():
+                continue
+            return next(csv.reader([line], delimiter="\t"))[0]
+    return None
+
+
+#: The first read name of an input file, by start stage.
+_FIRST_NAME = {
+    "fastq": _first_read_name,
+    "bam": _first_bam_name,
+    "pairs": _first_pair_name,
+    "pairs_idx": _first_pair_name,
+}
+
+
+def _check_umis(files, start_stage="fastq"):
+    """Check that the reads of the input files of a run carry a UMI, which
+    PCR duplicate removal by UMI reads at the end of their names (see
+    hicstuff.io.read_umi): the first read of each file must carry one. Files
+    that do not exist, hold no read or cannot be read are left to the checks
+    that tell them.
+
+    Parameters
+    ----------
+    files : list of str
+        The input files: fastq, BAM or pairs files, as start_stage says.
+    start_stage : str
+        The start stage of the run: "fastq", "bam", "pairs" or "pairs_idx".
+
+    Raises
+    ------
+    ValueError
+        If the first read of a file carries no UMI.
+    """
+    first_name = _FIRST_NAME[start_stage]
+    for path in files:
+        if not os.path.isfile(path):
+            continue
+        try:
+            name = first_name(path)
+        except (OSError, EOFError, ValueError, zlib.error):
+            # Not a file of the start stage, or a damaged one: the checks
+            # that read it whole tell it
+            continue
+        if name is not None and hio.read_umi(name) is None:
+            raise ValueError(
+                f"--umi removes PCR duplicates by UMI, but the reads of {path} carry none: its "
+                f"first read is named {name}. The UMI ends the read name: {hio._UMI_FORMATS}. "
+                "Leave out --umi to remove the duplicates by coordinates alone (-D)."
+            )
+
+
 def check_fastq_pairs(forward, reverse):
     """Check that several pairs of fastq files can be read as one library.
 
@@ -2577,6 +2723,7 @@ def full_pipeline(
     sort_buffer="2G",
     nucleosome_tracks=True,
     orientation_maps=True,
+    umi=False,
 ):
     """
     Run the whole hicstuff pipeline. Starting from fastq files and a genome to
@@ -2698,7 +2845,7 @@ def full_pipeline(
     pcr_duplicates : bool
         If True, PCR duplicates will be filtered based on genomic positions.
         Pairs where both reads have exactly the same coordinates are considered
-        duplicates and only one of those will be conserved.
+        duplicates and only one of those will be conserved. umi sets it.
     distance_law : bool
         If True, generates a distance law file with the values of the probabilities
         to have a contact between two distances for each chromosomes or arms if the
@@ -2788,7 +2935,17 @@ def full_pipeline(
         matrix that is not zoomified, and without a prefix
         abs_fragments_contacts_weighted.same_strand.mcool, … Existing files
         are refused when the run starts, unless force is set.
+    umi : bool
+        Whether the PCR duplicates are removed by UMI (see filter_pcr_dup),
+        which sets pcr_duplicates: pairs at the same coordinates are
+        duplicates only if they carry the same UMI at the end of their read
+        names, @<read>_<UMI> as umi_tools extract and autobcl2fastq write it,
+        or @<read>:<UMI> as BCL Convert does (see hicstuff.io.read_umi). The
+        first read of each input file must carry one: ValueError otherwise,
+        before the run writes anything.
     """
+    # PCR duplicates removed by UMI are PCR duplicates removed
+    pcr_duplicates = pcr_duplicates or umi
     if mapping == "5spm":
         if aligner not in (None, "bwa"):
             msg = (
@@ -2951,6 +3108,14 @@ def full_pipeline(
         except ValueError as error:
             logger.error(str(error))
             sys.exit(1)
+    # PCR duplicates removed by UMI need reads that carry one: the first read
+    # of each input file tells it, before the run writes anything
+    if umi:
+        try:
+            _check_umis(for_files + rev_files, stage_name)
+        except ValueError as error:
+            logger.error(str(error))
+            raise
     input1 = ",".join(for_files)
     input2 = ",".join(rev_files) if rev_files else None
     # Remember whether fragments_file has been generated during this run
@@ -3516,7 +3681,7 @@ def full_pipeline(
 
     # Filter out PCR duplicates if requested
     if pcr_duplicates:
-        n_pairs = filter_pcr_dup(use_pairs, pairs_pcr)
+        n_pairs = filter_pcr_dup(use_pairs, pairs_pcr, umi=umi)
         use_pairs = pairs_pcr
 
     # Build matrix from pairs.
@@ -3633,9 +3798,11 @@ def full_pipeline(
         if filter_events:
             source, told = pairs_idx, "the pairs before --filter"
             if pcr_duplicates:
-                _, removed = _remove_pcr_duplicates(pairs_idx, pairs_unfiltered_pcr)
+                duplicates = _remove_pcr_duplicates(pairs_idx, pairs_unfiltered_pcr, umi=umi)
                 source = pairs_unfiltered_pcr
-                told += f", without their {removed} PCR duplicates"
+                told += f", without their {duplicates.filtered} PCR duplicates"
+                if umi:
+                    told += " by UMI"
         counts = _write_orientation_maps(
             source,
             orientation_files,
