@@ -6,6 +6,8 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+## [4.4.0] - 2026-12-20
+
 ### Added
 
 - `hicstuff pipeline --umi` removes the PCR duplicates by UMI, and sets
