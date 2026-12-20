@@ -6,6 +6,22 @@ follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+### Added
+
+- `hicstuff pipeline --umi` removes the PCR duplicates by UMI, and sets
+  `--duplicates`: pairs at the same coordinates are duplicates only if their
+  read names end with the same UMI, `@<read>_<UMI>` as umi_tools extract and
+  autobcl2fastq write it, or `@<read>:<UMI>`, the 8th field of an Illumina
+  name, as BCL Convert writes it, dual UMIs joined by `+`. The first pair of
+  each UMI at given coordinates is kept; UMIs are compared whole. The run
+  refuses to start when the first read of an input carries no UMI. Its log has
+  two more lines, `Removing PCR duplicates by UMI: …` and `<n> pairs kept for
+  their UMI: …`, and a warning when pairs carry no UMI; the line that
+  `hicstuff stats` and the report read is the same. The orientation maps lose
+  the same duplicates, and their line ends `PCR duplicates by UMI`. In the
+  API, `full_pipeline(umi=True)`, `filter_pcr_dup(umi=True)` and
+  `hicstuff.io.read_umi`. See [PCR duplicates](guides/filter.md#by-umi).
+
 ## [4.3.0] - 2026-12-14
 
 ### Added

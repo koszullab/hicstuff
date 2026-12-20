@@ -131,10 +131,10 @@ first.
   `abs_fragments_contacts_weighted.same_strand.mcool`, …
 - They are not balanced: they hold raw counts, without a `weight` column.
 - They hold the pairs before `--filter`, without their PCR duplicates with
-  `-D`: the three together hold every pair of the map, and those that
-  `--filter` removed from it, the uncuts (`+-` pairs closer than its
-  threshold), the loops (`-+` pairs, likewise) and the weirds (`++` and `--`
-  pairs within one fragment).
+  `-D` (by UMI with `--umi`): the three together hold every pair of the map,
+  and those that `--filter` removed from it, the uncuts (`+-` pairs closer
+  than its threshold), the loops (`-+` pairs, likewise) and the weirds (`++`
+  and `--` pairs within one fragment).
 - A run shifted to the dyads of its nucleosomes (`--nucleosome-shift`, see
   [Micro-C libraries](guides/micro-c.md)) shifts them as its map. A pair stays
   in the map of its orientation as sequenced, even where its mates cross once
@@ -147,7 +147,7 @@ one line, here of a Hi-C run with `--filter -D`: `Orientation maps, unbalanced,
 of the pairs before --filter, without their 743 PCR duplicates:
 sample.same_strand.mcool (28781 pairs), sample.inward.mcool (21606 pairs),
 sample.outward.mcool (13751 pairs).`, or `of the final pairs` without
-`--filter`.
+`--filter`; with `--umi`, `without their 743 PCR duplicates by UMI`.
 
 ## metacool
 
@@ -471,7 +471,7 @@ mapped_reads_pct    89.38
 | | `filtered_pairs` | pairs | Removed by `--filter`; `NA` without it | |
 | | `loops`, `uncuts`, `abnormal` | pairs | Of them, the loops, the uncuts, and the pairs on the same strand (`--` and `++`) | |
 | | `filtered_pairs_pct` | % | `filtered_pairs` of `mapped_pairs` | |
-| | `duplicates` | pairs | The PCR duplicates removed by `--duplicates`; `NA` without it | |
+| | `duplicates` | pairs | The PCR duplicates removed by `--duplicates`, or by `--umi`; `NA` without them | |
 | | `duplicates_pct` | % | `duplicates` of `mapped_pairs` | Duplicates |
 | | `final_pairs` | pairs | What is left: the pairs the matrix is built from | |
 | | `final_pairs_pct` | % | `final_pairs` of `mapped_pairs` | |

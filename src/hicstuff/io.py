@@ -1943,6 +1943,65 @@ def strip_mate_suffix(name):
     return name
 
 
+#: The UMI that ends a read name: after an underscore, as umi_tools extract
+#: writes it, and autobcl2fastq with it (@<read>_<UMI>), or as the 8th field
+#: of an Illumina name, after its 7 fields, as BCL Convert and fastp write it
+#: (@<read>:<UMI>); bases A, C, G, T or N, two UMIs joined by a + for dual
+#: UMIs. The suffix :<i><j> that mapping mode cutsite gives the pairs it makes
+#: from a read pair may follow it. A field of bases after another colon, such
+#: as the index that ends a FASTQ comment joined to the name with an
+#: underscore (_1:N:0:ACGTACGT), is no UMI.
+_UMI_PATTERN = re.compile(r"(?:_|^(?:[^:]*:){7})([ACGTN]+(?:\+[ACGTN]+)?)(?::[0-9]+)?\Z")
+
+#: The read names that carry a UMI, in the words of the errors that find none.
+_UMI_FORMATS = (
+    "@<read>_<UMI> (umi_tools extract, autobcl2fastq) or @<read>:<UMI>, the 8th field of an "
+    "Illumina name (BCL Convert)"
+)
+
+
+def read_umi(name):
+    """
+    The UMI of a read, at the end of its name, or None if it carries none.
+
+    The UMI follows an underscore, as umi_tools extract writes it, and
+    autobcl2fastq (``@<read>_<UMI>``), or is the 8th field of an Illumina
+    name, as BCL Convert writes it (``@<read>:<UMI>``): bases A, C, G, T or
+    N, two UMIs joined by a ``+`` for dual UMIs, compared as a whole. The
+    read name may end with a mate suffix, ``/1`` or ``/2``, and with the
+    suffix ``:<i><j>`` that mapping mode cutsite gives the pairs it makes
+    from a read pair.
+
+    Parameters
+    ----------
+    name : str
+        Read name, as in a FASTQ, BAM or pairs file: without the comment
+        after the first space of a FASTQ header.
+
+    Returns
+    -------
+    str or None :
+        The UMI, or None if the name does not end with one.
+
+    Examples
+    --------
+    >>> read_umi("VH01234:12:AAAKWNFM5:1:1101:1000:2000_ACGTACGTA")
+    'ACGTACGTA'
+    >>> read_umi("A00123:8:HV2KTDSXY:1:1101:1000:2000:ACGTAC+TTGANN")
+    'ACGTAC+TTGANN'
+    >>> read_umi("VH01234:12:AAAKWNFM5:1:1101:1000:2000_ACGTACGTA:01")
+    'ACGTACGTA'
+    >>> read_umi("VH01234:12:AAAKWNFM5:1:1101:1000:2000_ACGTACGTA/1")
+    'ACGTACGTA'
+    >>> read_umi("VH01234:12:AAAKWNFM5:1:1101:1000:2000") is None
+    True
+    >>> read_umi("VH01234:12:AAAKWNFM5:1:1101:1000:2000_1:N:0:ACGTACGT") is None
+    True
+    """
+    match = _UMI_PATTERN.search(strip_mate_suffix(name))
+    return match[1] if match else None
+
+
 #: Python code that runs ``samtools <command> <args>`` with the samtools that
 #: pysam bundles, given the command and its arguments on the command line:
 #: like the samtools program, it reads from its standard input and writes to
